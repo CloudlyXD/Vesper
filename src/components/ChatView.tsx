@@ -517,7 +517,7 @@ export function ChatView({
       </div>
 
       {/* Floating Frosted Glass iOS Composer */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pb-2.5 sm:pb-5 pt-6 bg-gradient-to-t from-[#F4F2FA]/65 via-[#F4F2FA]/20 to-transparent dark:from-[#08070D]/65 dark:via-[#08070D]/20">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pb-2.5 sm:pb-5 pt-6 bg-gradient-to-t from-[#F4F2FA]/90 via-[#F4F2FA]/45 to-transparent dark:from-[#08070D]/90 dark:via-[#08070D]/45">
         <div className="pointer-events-auto max-w-3xl mx-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow">
           {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
           {isSignedIn && (usage.state === 'warning' || usage.state === 'limit') && (
