@@ -65,7 +65,7 @@ export function Sidebar({
   );
 
   const sidebarBody = (
-    <div className="flex flex-col h-full bg-[#F8F6FC] dark:bg-[#110E1B] lg:bg-white/55 lg:dark:bg-[#110E1B]/58 lg:backdrop-blur-2xl lg:backdrop-saturate-150 border-r border-black/[0.06] lg:border-white/65 dark:border-white/[0.08]">
+    <div className="flex flex-col h-full ios-glass-sidebar">
       <div className="p-4 space-y-3 border-b border-black/[0.05] dark:border-white/[0.07]">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
@@ -377,7 +377,7 @@ export function Sidebar({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18 }}
               onClick={onCloseMobile}
-              className="fixed inset-0 bg-[#14111E]/45"
+              className="fixed inset-0 bg-[#14111E]/20"
             />
             <motion.div
               initial={{ x: '-100%' }}
