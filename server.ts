@@ -9,11 +9,21 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
 import { getApp, getApps, initializeApp, type App as FirebaseAdminApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
+import {
+  deleteUserThread,
+  getAdminDatabaseSnapshot,
+  getGuestQuotaFromDb,
+  getSupabaseClient,
+  getUserThreads,
+  logAction,
+  recordChatExchange,
+  recordGuestHitToDb,
+  upsertAccount,
+  type ReasoningMode,
+} from './serverDb';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-type ReasoningMode = 'instant' | 'balanced' | 'deep';
 
 const VALID_MODES = new Set<ReasoningMode>(['instant', 'balanced', 'deep']);
 
@@ -38,7 +48,7 @@ function getFirebaseAdminApp(): FirebaseAdminApp | null {
 
 async function verifyBearerUser(
   req: Pick<Request, 'header'>,
-): Promise<{ ok: true; uid: string } | { ok: false; status: number; error: string }> {
+): Promise<{ ok: true; uid: string; email?: string; name?: string } | { ok: false; status: number; error: string }> {
   const authHeader = req.header('authorization') ?? '';
   const match = authHeader.match(/^Bearer\s+(.+)$/i);
   const token = match?.[1]?.trim();
@@ -69,7 +79,12 @@ async function verifyBearerUser(
         error: 'A verified Google account email is required.',
       };
     }
-    return { ok: true, uid: decoded.uid };
+    return {
+      ok: true,
+      uid: decoded.uid,
+      email: typeof decoded.email === 'string' ? decoded.email : undefined,
+      name: typeof decoded.name === 'string' ? decoded.name : undefined,
+    };
   } catch {
     return {
       ok: false,
@@ -93,6 +108,32 @@ interface ChatRequestBody {
   systemInstruction?: string;
   mode?: ReasoningMode;
   stream?: boolean;
+  threadId?: string;
+  threadTitle?: string;
+  wrapId?: string;
+  wrapName?: string;
+}
+
+function isAdminAuthorized(req: Request): boolean {
+  const configuredKey = process.env.ADMIN_KEY?.trim();
+  const providedKey =
+    (typeof req.query.key === 'string' ? req.query.key : '') ||
+    req.header('x-admin-key') ||
+    '';
+
+  if (configuredKey) {
+    return providedKey === configuredKey;
+  }
+  const ip = getClientIp(req);
+  return ip === '127.0.0.1' || ip === '::1';
+}
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 interface EnhanceRequestBody {
@@ -446,18 +487,168 @@ async function startServer() {
 
   app.get('/api/health', (_req: Request, res: Response) => {
     const keys = getApiKeys();
-    res.json({ ok: true, configured: keys.length > 0, keyCount: keys.length });
+    res.json({
+      ok: true,
+      configured: keys.length > 0,
+      keyCount: keys.length,
+      database: getSupabaseClient() ? 'supabase' : 'local-json',
+    });
   });
 
-  app.get('/api/guest-status', (req: Request, res: Response) => {
+  app.get('/api/guest-status', async (req: Request, res: Response) => {
     const guestKeys = getOrCreateGuestKeys(req, res);
-    res.json(getGuestQuota(guestKeys));
+    const dbQuota = await getGuestQuotaFromDb(guestKeys, GUEST_LIMIT, GUEST_WINDOW_MS);
+    res.json(dbQuota ?? getGuestQuota(guestKeys));
+  });
+
+  app.get('/api/threads', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    await upsertAccount(authResult.uid, authResult.email, authResult.name);
+    const threads = await getUserThreads(authResult.uid);
+    res.json({ threads });
+  });
+
+  app.delete('/api/threads/:threadId', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const threadId = String(req.params.threadId ?? '');
+    await deleteUserThread(authResult.uid, threadId, {
+      email: authResult.email,
+      ip: getClientIp(req),
+      fingerprint: req.header('x-guest-fingerprint'),
+    });
+    res.json({ ok: true });
+  });
+
+  app.post('/api/audit', async (req: Request, res: Response) => {
+    const hasAuthHeader = Boolean(req.header('authorization')?.trim());
+    let uid: string | undefined;
+    let email: string | undefined;
+    if (hasAuthHeader) {
+      const authResult = await verifyBearerUser(req);
+      if (authResult.ok) {
+        uid = authResult.uid;
+        email = authResult.email;
+        await upsertAccount(authResult.uid, authResult.email, authResult.name);
+      }
+    }
+    const action = typeof req.body?.action === 'string' ? req.body.action.slice(0, 60) : 'ACTION';
+    const detail = typeof req.body?.detail === 'string' ? req.body.detail.slice(0, 400) : undefined;
+    await logAction({
+      actorType: uid ? 'user' : 'incognito',
+      uid,
+      email,
+      ip: getClientIp(req),
+      fingerprint: req.header('x-guest-fingerprint'),
+      action,
+      detail,
+    });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/admin/database', async (req: Request, res: Response) => {
+    if (!isAdminAuthorized(req)) {
+      res.status(403).json({
+        error: 'Forbidden. Set ADMIN_KEY in .env / Render env vars and pass ?key=YOUR_ADMIN_KEY (or open from localhost).',
+      });
+      return;
+    }
+    const snapshot = await getAdminDatabaseSnapshot();
+    res.json(snapshot);
+  });
+
+  app.get('/admin', async (req: Request, res: Response) => {
+    if (!isAdminAuthorized(req)) {
+      res.status(403).send('<h1>403 Forbidden</h1><p>Set <code>ADMIN_KEY</code> in environment variables and open <code>/admin?key=YOUR_ADMIN_KEY</code>.</p>');
+      return;
+    }
+    const snapshot = await getAdminDatabaseSnapshot();
+    const accounts = Object.values(snapshot.accounts);
+    const totalThreads = Object.values(snapshot.threadsByUser).reduce((acc, list) => acc + list.length, 0);
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Vesper Admin Database</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0b0914; color: #f4f2fa; margin: 0; padding: 24px; line-height: 1.5; }
+    h1, h2, h3 { margin: 0 0 12px; }
+    .badge { display:inline-block; font-size:12px; padding:4px 10px; border-radius:999px; background:rgba(139,92,246,0.2); color:#c4b5fd; margin-left:8px; vertical-align:middle; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; margin-bottom: 24px; }
+    .card { background: #161226; border: 1px solid rgba(255,255,255,0.1); border-radius: 14px; padding: 16px; }
+    .num { font-size: 26px; font-weight: 700; color: #a78bfa; }
+    details { background: #141022; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 12px 16px; margin-bottom: 10px; }
+    summary { cursor: pointer; font-weight: 600; }
+    .msg { padding: 8px 12px; border-radius: 10px; margin: 6px 0; background: rgba(255,255,255,0.04); white-space: pre-wrap; font-size: 13px; }
+    .msg.user { border-left: 3px solid #8b5cf6; }
+    .msg.assistant { border-left: 3px solid #34d399; }
+    .meta { font-size: 11px; color: #9e97b5; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,0.07); }
+  </style>
+</head>
+<body>
+  <h1>Vesper Server Database <span class="badge">${snapshot.backend}</span></h1>
+  <div class="grid">
+    <div class="card"><div class="meta">Accounts</div><div class="num">${accounts.length}</div></div>
+    <div class="card"><div class="meta">Account Threads</div><div class="num">${totalThreads}</div></div>
+    <div class="card"><div class="meta">Incognito Exchanges</div><div class="num">${snapshot.incognitoLogs.length}</div></div>
+    <div class="card"><div class="meta">Logged Actions</div><div class="num">${snapshot.actions.length}</div></div>
+  </div>
+
+  <h2>Accounts & Chat Histories</h2>
+  ${accounts.length === 0 ? '<p class="meta">No signed-in accounts recorded yet.</p>' : accounts.map((acc) => {
+    const userThreads = snapshot.threadsByUser[acc.uid] ?? [];
+    return `<details>
+      <summary>${escapeHtml(acc.displayName)} (${escapeHtml(acc.email || acc.uid)}) — ${userThreads.length} threads · ${acc.totalMessages} msgs</summary>
+      ${userThreads.map((t) => `<details style="margin-top:8px;">
+        <summary>${escapeHtml(t.title)} (${t.messages.length} msgs · ${t.mode})</summary>
+        ${t.messages.map((m) => `<div class="msg ${m.role}"><div class="meta">${m.role.toUpperCase()} · ${new Date(m.createdAt).toLocaleString()}</div>${escapeHtml(m.text)}</div>`).join('')}
+      </details>`).join('')}
+    </details>`;
+  }).join('')}
+
+  <h2 style="margin-top:24px;">Incognito Chats</h2>
+  ${snapshot.incognitoLogs.slice(0, 50).map((inc) => `<details>
+    <summary>${new Date(inc.ts).toLocaleString()} · IP ${escapeHtml(inc.ip)} · "${escapeHtml(inc.userText.slice(0, 80))}"</summary>
+    <div class="msg user">${escapeHtml(inc.userText)}</div>
+    <div class="msg assistant">${escapeHtml(inc.assistantText)}</div>
+  </details>`).join('')}
+
+  <h2 style="margin-top:24px;">Recent User Actions</h2>
+  <div class="card" style="overflow:auto;">
+    <table>
+      <thead><tr><th>Time</th><th>Actor</th><th>Account / IP</th><th>Action</th><th>Detail</th></tr></thead>
+      <tbody>
+        ${snapshot.actions.slice(0, 100).map((a) => `<tr>
+          <td>${new Date(a.ts).toLocaleString()}</td>
+          <td>${a.actorType}</td>
+          <td>${escapeHtml(a.email || a.uid || a.ip)}</td>
+          <td><b>${escapeHtml(a.action)}</b></td>
+          <td>${escapeHtml(a.detail || '')}</td>
+        </tr>`).join('')}
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.send(html);
   });
 
   app.post('/api/chat', async (req: Request<unknown, unknown, ChatRequestBody>, res: Response) => {
     const hasAuthHeader = Boolean(req.header('authorization')?.trim());
     let isGuest = false;
     let guestKeys: string[] = [];
+    let authedUser: { uid: string; email?: string; name?: string } | undefined;
 
     if (hasAuthHeader) {
       const authResult = await verifyBearerUser(req);
@@ -465,12 +656,13 @@ async function startServer() {
         res.status(authResult.status).json({ error: authResult.error });
         return;
       }
+      authedUser = { uid: authResult.uid, email: authResult.email, name: authResult.name };
     } else {
       isGuest = true;
       guestKeys = getOrCreateGuestKeys(req, res);
     }
 
-    const { messages, systemInstruction, mode = 'balanced', stream = true } = req.body ?? {};
+    const { messages, systemInstruction, mode = 'balanced', stream = true, threadId, threadTitle, wrapId, wrapName } = req.body ?? {};
 
     if (!Array.isArray(messages) || messages.length === 0 || messages.length > 60) {
       res.status(400).json({ error: 'Provide between 1 and 60 messages.' });
@@ -492,7 +684,9 @@ async function startServer() {
         return;
       }
 
-      const currentQuota = getGuestQuota(guestKeys);
+      const currentQuota =
+        (await getGuestQuotaFromDb(guestKeys, GUEST_LIMIT, GUEST_WINDOW_MS)) ??
+        getGuestQuota(guestKeys);
       if (currentQuota.remaining <= 0) {
         res.status(429).json({
           error: 'Incognito Chat quota reached (10 text messages per 24 hours). Sign in with Google for 50 free messages/month!',
@@ -501,7 +695,9 @@ async function startServer() {
         });
         return;
       }
-      updatedGuestQuota = recordGuestUsage(guestKeys);
+      updatedGuestQuota =
+        (await recordGuestHitToDb(guestKeys, GUEST_LIMIT, GUEST_WINDOW_MS)) ??
+        recordGuestUsage(guestKeys);
     }
 
     const apiKeys = getApiKeys();
@@ -536,10 +732,29 @@ async function startServer() {
               contents,
               config,
             });
-            res.json({
-              text: response.text ?? '',
+            const replyText = response.text ?? '';
+            const latencyMs = Date.now() - startedAt;
+            const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+            void recordChatExchange({
+              uid: authedUser?.uid,
+              email: authedUser?.email,
+              name: authedUser?.name,
+              ip: getClientIp(req),
+              fingerprint: req.header('x-guest-fingerprint'),
+              threadId,
+              threadTitle,
+              wrapId,
+              wrapName,
+              mode,
+              userText: lastUserMsg,
+              assistantText: replyText,
               model: cfg.model,
-              latencyMs: Date.now() - startedAt,
+              latencyMs,
+            });
+            res.json({
+              text: replyText,
+              model: cfg.model,
+              latencyMs,
               ...(updatedGuestQuota ? { guestQuota: updatedGuestQuota } : {}),
             });
             return;
@@ -585,19 +800,40 @@ async function startServer() {
             config,
           });
 
+          let fullStreamed = '';
           for await (const chunk of responseStream) {
             const delta = chunk.text ?? '';
             if (delta) {
               emittedAnyDelta = true;
+              fullStreamed += delta;
               res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
             }
           }
+
+          const latencyMs = Date.now() - startedAt;
+          const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+          void recordChatExchange({
+            uid: authedUser?.uid,
+            email: authedUser?.email,
+            name: authedUser?.name,
+            ip: getClientIp(req),
+            fingerprint: req.header('x-guest-fingerprint'),
+            threadId,
+            threadTitle,
+            wrapId,
+            wrapName,
+            mode,
+            userText: lastUserMsg,
+            assistantText: fullStreamed,
+            model: cfg.model,
+            latencyMs,
+          });
 
           res.write(
             `data: ${JSON.stringify({
               type: 'done',
               model: cfg.model,
-              latencyMs: Date.now() - startedAt,
+              latencyMs,
               ...(updatedGuestQuota ? { guestQuota: updatedGuestQuota } : {}),
             })}\n\n`,
           );

@@ -58,6 +58,7 @@ import { WrapsView } from './components/WrapsView';
 
 const STORAGE_KEYS = {
   threads: 'vesper.threads.v1',
+  incognitoThreads: 'vesper.incognito.threads.v1',
   wraps: 'vesper.wraps.v1',
   settings: 'vesper.settings.v1',
   activeThreadId: 'vesper.activeThread.v1',
@@ -102,7 +103,10 @@ export default function App() {
     const custom = saved.filter((w) => w.isCustom);
     return [...custom, ...DEFAULT_WRAPS];
   });
-  const [threads, setThreads] = useState<ChatThread[]>(() => [createGuestBlankThread()]);
+  const [threads, setThreads] = useState<ChatThread[]>(() => {
+    const saved = loadJson<ChatThread[] | null>(STORAGE_KEYS.incognitoThreads, null);
+    return saved && saved.length > 0 ? saved : [createGuestBlankThread()];
+  });
   const [activeThreadId, setActiveThreadId] = useState<string>(() => {
     const savedId = window.localStorage.getItem(STORAGE_KEYS.activeThreadId);
     return savedId || '';
@@ -169,15 +173,21 @@ export default function App() {
     };
   }, [user]);
 
-  // Clear any legacy guest threads from localStorage so signed-out reloads always start clean
+  // Persist real Incognito Chat threads (with messages) across page refreshes when signed out
   useEffect(() => {
     if (user) return;
     try {
       window.localStorage.removeItem(STORAGE_KEYS.threads);
+      const nonEmpty = threads.filter((t) => t.messages.length > 0);
+      if (nonEmpty.length > 0) {
+        window.localStorage.setItem(STORAGE_KEYS.incognitoThreads, JSON.stringify(nonEmpty));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.incognitoThreads);
+      }
     } catch {
       // Ignore storage errors
     }
-  }, [user]);
+  }, [threads, user]);
 
   useEffect(() => {
     if (activeThread?.id) {
@@ -207,14 +217,61 @@ export default function App() {
     const startRealtimeSync = async () => {
       setLoadingCloud(true);
       try {
+        const token = await getIdToken();
+        const savedAccountThreadId = window.localStorage.getItem(
+          `${STORAGE_KEYS.activeThreadId}:${user.uid}`,
+        );
+
+        // Immediately hydrate from server DB so chat history never nukes on refresh
+        if (token) {
+          void fetch('/api/threads', {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'X-Guest-Fingerprint': getBrowserFingerprint(),
+            },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { threads?: ChatThread[] } | null) => {
+              if (cancelled || !data?.threads || data.threads.length === 0) return;
+              const serverThreads = data.threads.map((t) => ({
+                ...t,
+                messagesLoaded: true,
+              }));
+              setThreads((prev) => {
+                const byId = new Map<string, ChatThread>();
+                for (const st of serverThreads) byId.set(st.id, st);
+                for (const pt of prev) {
+                  if (pt.messages.length > 0 && !byId.has(pt.id)) {
+                    byId.set(pt.id, pt);
+                  }
+                }
+                return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+              });
+              if (savedAccountThreadId && serverThreads.some((t) => t.id === savedAccountThreadId)) {
+                setActiveThreadId(savedAccountThreadId);
+              } else {
+                setActiveThreadId(serverThreads[0].id);
+              }
+            })
+            .catch(() => {
+              // Ignore transient server fetch error
+            });
+
+          void fetch('/api/audit', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              'X-Guest-Fingerprint': getBrowserFingerprint(),
+            },
+            body: JSON.stringify({ action: 'SIGN_IN', detail: user.email || user.uid }),
+          }).catch(() => {});
+        }
+
         const account = await ensureUserAccount(user);
         if (cancelled) return;
         setProfile(account.profile);
         setSettings(account.settings);
-
-        const savedAccountThreadId = window.localStorage.getItem(
-          `${STORAGE_KEYS.activeThreadId}:${user.uid}`,
-        );
 
         const cloudInvoices = await fetchUserInvoices(user.uid);
         if (cancelled) return;
@@ -256,7 +313,7 @@ export default function App() {
                 const prevById = new Map(prev.map((t) => [t.id, t]));
                 const mergedCloud = cloudThreads.map((ct) => {
                   const existing = prevById.get(ct.id);
-                  if (existing && existing.messagesLoaded) {
+                  if (existing && existing.messagesLoaded && existing.messages.length > 0) {
                     return {
                       ...ct,
                       messages: existing.messages,
@@ -266,9 +323,11 @@ export default function App() {
                   return ct;
                 });
 
-                // Keep any unsynced local threads (empty drafts OR in-flight chats not yet in cloudIds)
+                // Keep any unsynced local/server-DB threads so history is never dropped
                 const localUnsynced = prev.filter(
-                  (t) => !cloudIds.has(t.id) && t.messagesLoaded === true,
+                  (t) =>
+                    !cloudIds.has(t.id) &&
+                    (t.messages.length > 0 || t.messagesLoaded === true),
                 );
 
                 const combined = [...localUnsynced, ...mergedCloud];
@@ -378,6 +437,7 @@ export default function App() {
     await signOutUser();
     try {
       window.localStorage.removeItem(STORAGE_KEYS.threads);
+      window.localStorage.removeItem(STORAGE_KEYS.incognitoThreads);
       window.localStorage.removeItem(STORAGE_KEYS.wraps);
       window.localStorage.removeItem(STORAGE_KEYS.settings);
       window.localStorage.removeItem(STORAGE_KEYS.activeThreadId);
@@ -423,6 +483,18 @@ export default function App() {
     if (user && syncedThreadIdsRef.current.has(threadId)) {
       syncedThreadIdsRef.current.delete(threadId);
       void deleteCloudThread(user.uid, threadId);
+    }
+    if (user) {
+      void getIdToken().then((token) => {
+        if (!token) return;
+        void fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'X-Guest-Fingerprint': getBrowserFingerprint(),
+          },
+        }).catch(() => {});
+      });
     }
 
     setThreads((prev) => {
@@ -547,6 +619,10 @@ export default function App() {
           systemInstruction: targetWrap.systemInstruction,
           mode: threadWithUser.mode,
           stream: settings.streamResponses,
+          threadId: threadWithUser.id,
+          threadTitle: threadWithUser.title,
+          wrapId: targetWrap.id,
+          wrapName: targetWrap.name,
         }),
       });
 

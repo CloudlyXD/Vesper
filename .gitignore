@@ -7,3 +7,4 @@ coverage/
 .env*
 !.env.example
 .vesper-guest-limits.json
+.vesper-db.json
