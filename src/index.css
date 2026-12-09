@@ -48,8 +48,8 @@
     rgba(255, 255, 255, 0.66) 0%,
     rgba(247, 244, 255, 0.56) 100%
   );
-  backdrop-filter: blur(32px) saturate(185%);
   -webkit-backdrop-filter: blur(32px) saturate(185%);
+  backdrop-filter: blur(32px) saturate(185%);
   border-color: rgba(255, 255, 255, 0.85);
   box-shadow:
     0 12px 32px rgba(24, 12, 60, 0.12),
@@ -72,8 +72,8 @@ html.dark .ios-glass {
 
 .ios-glass-card {
   background-color: rgba(255, 255, 255, 0.68);
-  backdrop-filter: blur(22px) saturate(155%);
   -webkit-backdrop-filter: blur(22px) saturate(155%);
+  backdrop-filter: blur(22px) saturate(155%);
   border: 1px solid rgba(255, 255, 255, 0.75);
   box-shadow:
     0 4px 20px rgba(36, 20, 78, 0.045),
@@ -95,8 +95,8 @@ html.dark .ios-glass-card {
     rgba(255, 255, 255, 0.7) 0%,
     rgba(248, 245, 255, 0.6) 100%
   );
-  backdrop-filter: blur(34px) saturate(190%);
   -webkit-backdrop-filter: blur(34px) saturate(190%);
+  backdrop-filter: blur(34px) saturate(190%);
   border: 1px solid rgba(255, 255, 255, 0.88);
   box-shadow:
     0 16px 40px rgba(24, 12, 60, 0.13),
@@ -123,8 +123,8 @@ html.dark .ios-glass-composer {
     rgba(255, 255, 255, 0.52) 0%,
     rgba(245, 241, 255, 0.4) 100%
   );
-  backdrop-filter: blur(18px) saturate(190%);
   -webkit-backdrop-filter: blur(18px) saturate(190%);
+  backdrop-filter: blur(18px) saturate(190%);
   border-right: 1px solid rgba(255, 255, 255, 0.72);
   box-shadow:
     12px 0 36px rgba(36, 18, 82, 0.08),
