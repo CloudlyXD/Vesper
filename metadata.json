@@ -1,0 +1,8 @@
+{
+  "name": "Vesper",
+  "description": "Vesper — AI wrap workspace with custom personas, adaptive reasoning modes, prompt studio, and multimodal chat.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

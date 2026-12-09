@@ -1,0 +1,326 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlanQuota(planId, quota) {
+      return (planId == 'starter' && quota == 50)
+        || (planId == 'pro' && quota == 1500)
+        || (planId == 'team' && quota == 10000);
+    }
+
+    function isValidUserAccount(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'email',
+          'displayName',
+          'planId',
+          'billingCycle',
+          'subscriptionStatus',
+          'messagesUsed',
+          'messageQuota',
+          'theme',
+          'defaultMode',
+          'streamResponses',
+          'enterToSend',
+          'compactDensity',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'email',
+          'displayName',
+          'photoURL',
+          'planId',
+          'billingCycle',
+          'subscriptionStatus',
+          'messagesUsed',
+          'messageQuota',
+          'theme',
+          'defaultMode',
+          'streamResponses',
+          'enterToSend',
+          'compactDensity',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 256
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && data.planId in ['starter', 'pro', 'team']
+        && data.billingCycle in ['monthly', 'annual']
+        && data.subscriptionStatus in ['active', 'trialing', 'canceled']
+        && data.messagesUsed is int && data.messagesUsed >= 0 && data.messagesUsed <= 20000
+        && data.messageQuota is int && isValidPlanQuota(data.planId, data.messageQuota)
+        && data.theme in ['light', 'dark']
+        && data.defaultMode in ['instant', 'balanced', 'deep']
+        && data.streamResponses is bool
+        && data.enterToSend is bool
+        && data.compactDensity is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatThread(data, userId, threadId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'wrapId',
+          'mode',
+          'pinned',
+          'messageCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'wrapId',
+          'mode',
+          'pinned',
+          'messageCount',
+          'lastMessagePreview',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == threadId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && isValidId(data.wrapId)
+        && data.mode in ['instant', 'balanced', 'deep']
+        && data.pinned is bool
+        && data.messageCount is int && data.messageCount >= 0 && data.messageCount <= 5000
+        && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 240))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data, userId, messageId) {
+      return data.keys().hasAll(['id', 'ownerId', 'role', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'role', 'text', 'mode', 'model', 'latencyMs', 'createdAt'])
+        && isValidId(data.id)
+        && data.id == messageId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.role in ['user', 'assistant']
+        && data.text is string && data.text.size() <= 40000
+        && (!('mode' in data) || data.mode in ['instant', 'balanced', 'deep'])
+        && (!('model' in data) || (data.model is string && data.model.size() <= 80))
+        && (!('latencyMs' in data) || (data.latencyMs is int && data.latencyMs >= 0 && data.latencyMs <= 600000))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomWrap(data, userId, wrapId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'name',
+          'subtitle',
+          'category',
+          'defaultMode',
+          'iconName',
+          'systemInstruction',
+          'pinned',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'name',
+          'subtitle',
+          'category',
+          'defaultMode',
+          'iconName',
+          'systemInstruction',
+          'pinned',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == wrapId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.subtitle is string && data.subtitle.size() <= 160
+        && data.category in ['Strategy', 'Engineering', 'Writing', 'Custom']
+        && data.defaultMode in ['instant', 'balanced', 'deep']
+        && data.iconName in ['sparkles', 'code', 'feather', 'layers', 'compass', 'book']
+        && data.systemInstruction is string && data.systemInstruction.size() >= 10 && data.systemInstruction.size() <= 4000
+        && data.pinned is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBillingInvoice(data, userId, invoiceId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'planId',
+          'billingCycle',
+          'amountCents',
+          'currency',
+          'status',
+          'description',
+          'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'planId',
+          'billingCycle',
+          'amountCents',
+          'currency',
+          'status',
+          'description',
+          'createdAt'
+        ])
+        && isValidId(data.id)
+        && data.id == invoiceId
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.planId in ['starter', 'pro', 'team']
+        && data.billingCycle in ['monthly', 'annual']
+        && data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000
+        && data.currency == 'USD'
+        && data.status == 'paid'
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().planId == 'starter'
+        && incoming().messagesUsed == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserAccount(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'defaultMode', 'streamResponses', 'enterToSend', 'compactDensity', 'updatedAt'])
+          || (
+            incoming().diff(existing()).affectedKeys().hasOnly(['messagesUsed', 'updatedAt'])
+            && incoming().messagesUsed >= existing().messagesUsed
+            && incoming().messagesUsed <= existing().messageQuota
+          )
+          || incoming().diff(existing()).affectedKeys().hasOnly(['planId', 'billingCycle', 'subscriptionStatus', 'messageQuota', 'updatedAt'])
+        );
+      allow delete: if false;
+
+      match /threads/{threadId} {
+        allow get: if isValidId(userId) && isValidId(threadId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(threadId)
+          && isOwner(userId)
+          && isValidChatThread(incoming(), userId, threadId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(threadId)
+          && isOwner(userId)
+          && isValidChatThread(incoming(), userId, threadId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'wrapId',
+            'mode',
+            'pinned',
+            'messageCount',
+            'lastMessagePreview',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(threadId) && isOwner(userId);
+
+        match /messages/{messageId} {
+          allow get: if isValidId(userId) && isValidId(threadId) && isValidId(messageId) && isOwner(userId);
+          allow list: if isValidId(userId) && isValidId(threadId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isValidId(userId)
+            && isValidId(threadId)
+            && isValidId(messageId)
+            && isOwner(userId)
+            && isValidChatMessage(incoming(), userId, messageId)
+            && incoming().createdAt == request.time
+            && exists(/databases/$(database)/documents/users/$(userId)/threads/$(threadId))
+            && get(/databases/$(database)/documents/users/$(userId)/threads/$(threadId)).data.ownerId == request.auth.uid;
+          allow update, delete: if false;
+        }
+      }
+
+      match /wraps/{wrapId} {
+        allow get: if isValidId(userId) && isValidId(wrapId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(wrapId)
+          && isOwner(userId)
+          && isValidCustomWrap(incoming(), userId, wrapId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(wrapId)
+          && isOwner(userId)
+          && isValidCustomWrap(incoming(), userId, wrapId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'subtitle', 'category', 'defaultMode', 'iconName', 'systemInstruction', 'pinned', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(wrapId) && isOwner(userId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow get: if isValidId(userId) && isValidId(invoiceId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(invoiceId)
+          && isOwner(userId)
+          && isValidBillingInvoice(incoming(), userId, invoiceId)
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+  }
+}

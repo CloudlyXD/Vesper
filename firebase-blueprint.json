@@ -1,0 +1,168 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account, SaaS subscription plan, quota usage, and workspace preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 256 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "planId": { "type": "string", "enum": ["starter", "pro", "team"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "subscriptionStatus": { "type": "string", "enum": ["active", "trialing", "canceled"] },
+        "messagesUsed": { "type": "integer" },
+        "messageQuota": { "type": "integer" },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "defaultMode": { "type": "string", "enum": ["instant", "balanced", "deep"] },
+        "streamResponses": { "type": "boolean" },
+        "enterToSend": { "type": "boolean" },
+        "compactDensity": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "planId",
+        "billingCycle",
+        "subscriptionStatus",
+        "messagesUsed",
+        "messageQuota",
+        "theme",
+        "defaultMode",
+        "streamResponses",
+        "enterToSend",
+        "compactDensity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Metadata for an AI wrap conversation thread owned by a user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "wrapId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mode": { "type": "string", "enum": ["instant", "balanced", "deep"] },
+        "pinned": { "type": "boolean" },
+        "messageCount": { "type": "integer" },
+        "lastMessagePreview": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "wrapId",
+        "mode",
+        "pinned",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual user or assistant message inside a thread subcollection.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "role": { "type": "string", "enum": ["user", "assistant"] },
+        "text": { "type": "string", "maxLength": 40000 },
+        "mode": { "type": "string", "enum": ["instant", "balanced", "deep"] },
+        "model": { "type": "string", "maxLength": 80 },
+        "latencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "role", "text", "createdAt"]
+    },
+    "CustomWrap": {
+      "title": "CustomWrap",
+      "description": "User-created AI wrap persona with custom system instruction.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "subtitle": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Strategy", "Engineering", "Writing", "Custom"] },
+        "defaultMode": { "type": "string", "enum": ["instant", "balanced", "deep"] },
+        "iconName": { "type": "string", "enum": ["sparkles", "code", "feather", "layers", "compass", "book"] },
+        "systemInstruction": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "pinned": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "subtitle",
+        "category",
+        "defaultMode",
+        "iconName",
+        "systemInstruction",
+        "pinned",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BillingInvoice": {
+      "title": "BillingInvoice",
+      "description": "Immutable billing ledger record generated on plan upgrade or renewal.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["starter", "pro", "team"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "amountCents": { "type": "integer" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "status": { "type": "string", "enum": ["paid", "void"] },
+        "description": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "planId",
+        "billingCycle",
+        "amountCents",
+        "currency",
+        "status",
+        "description",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Owner-isolated user account, SaaS subscription state, quota counters, and settings."
+    },
+    "/users/{userId}/threads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "User's AI chat conversation threads."
+    },
+    "/users/{userId}/threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Subcollection of messages within a chat thread."
+    },
+    "/users/{userId}/wraps/{wrapId}": {
+      "schema": { "$ref": "#/entities/CustomWrap" },
+      "description": "User-authored custom AI wrap personas."
+    },
+    "/users/{userId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/BillingInvoice" },
+      "description": "User's SaaS billing invoice ledger."
+    }
+  }
+}
