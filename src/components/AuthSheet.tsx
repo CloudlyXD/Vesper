@@ -45,7 +45,7 @@ export function AuthSheet({
         <ul className="space-y-2.5 text-xs text-[#4A4361] dark:text-[#C5BEDB]">
           {[
             'Sync conversation threads and custom wraps in real time',
-            'Unlock live Gemini streaming and prompt refinement',
+            'Unlock live AI streaming and prompt refinement',
             'Track monthly message quota and upgrade anytime',
           ].map((item) => (
             <li key={item} className="flex items-center gap-2.5">

@@ -238,7 +238,7 @@ export function ChatView({
   const handleEnhanceDraft = async () => {
     if (!draft.trim() || enhancing) return;
     if (!isSignedIn) {
-      onRequireSignIn('Sign in with Google to refine prompts with Gemini.');
+      onRequireSignIn('Sign in with Google to refine prompts.');
       return;
     }
     setEnhancing(true);
@@ -246,7 +246,7 @@ export function ChatView({
     try {
       const token = await getIdToken();
       if (!token) {
-        onRequireSignIn('Sign in with Google to refine prompts with Gemini.');
+        onRequireSignIn('Sign in with Google to refine prompts.');
         return;
       }
       const res = await fetch('/api/enhance-prompt', {

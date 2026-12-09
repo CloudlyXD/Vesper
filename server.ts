@@ -427,31 +427,31 @@ function formatGeminiError(err: unknown): { status: number; message: string } {
 
   if (lower.includes('api_key_invalid') || lower.includes('permission_denied') || lower.includes('403') || lower.includes('401')) {
     return {
-      status: 403,
-      message: 'API key is invalid or missing permissions. Check your GEMINI_API_KEY / GEMINI_API_KEYS in .env.',
+      status: 503,
+      message: 'Vesper AI service is temporarily unavailable. Please try again shortly.',
     };
   }
   if (lower.includes('resource_exhausted') || lower.includes('429') || lower.includes('quota')) {
     return {
       status: 429,
-      message: 'Rate limit or quota reached across all configured API keys. Please wait a moment or add another key.',
+      message: 'Vesper is experiencing heavy traffic right now. Please wait a moment and try again.',
     };
   }
   if (lower.includes('unavailable') || lower.includes('503') || lower.includes('high demand')) {
     return {
       status: 503,
-      message: 'Gemini models are temporarily experiencing high demand across all fallback keys/modes. Please try again in a moment.',
+      message: 'Vesper is currently experiencing high demand. Please try again in a moment.',
     };
   }
   if (lower.includes('not_found') || lower.includes('404')) {
     return {
       status: 404,
-      message: 'Requested Gemini model was not found. Please switch reasoning mode and try again.',
+      message: 'Selected reasoning mode is temporarily unavailable. Please switch modes and try again.',
     };
   }
   return {
     status: 500,
-    message: rawMessage || 'Unexpected error communicating with Gemini.',
+    message: 'Something went wrong while generating a response. Please try again.',
   };
 }
 
@@ -703,7 +703,7 @@ async function startServer() {
     const apiKeys = getApiKeys();
     if (apiKeys.length === 0) {
       res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured. Add it (or GEMINI_API_KEYS) in .env to run live AI responses.',
+        error: 'Vesper AI engine is temporarily offline. Please try again shortly.',
       });
       return;
     }
@@ -878,7 +878,7 @@ async function startServer() {
     const apiKeys = getApiKeys();
     if (apiKeys.length === 0) {
       res.status(503).json({
-        error: 'GEMINI_API_KEY is not configured. Add it (or GEMINI_API_KEYS) in .env to enhance prompts.',
+        error: 'Vesper AI engine is temporarily offline. Please try again shortly.',
       });
       return;
     }
