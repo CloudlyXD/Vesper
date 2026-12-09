@@ -571,7 +571,7 @@ export function ChatView({
                 onClick={() => setWrapSheetOpen(true)}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/15 dark:hover:bg-[#8B5CF6]/30 transition-colors whitespace-nowrap shrink-0"
               >
-                <WrapIcon name={activeWrap.iconName} variant="pcWhiteBg" className="w-3.5 h-3.5" />
+                <WrapIcon name={activeWrap.iconName} variant="whiteBg" className="w-3.5 h-3.5" />
                 <span className="max-w-[120px] truncate">{activeWrap.name}</span>
                 <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
               </button>

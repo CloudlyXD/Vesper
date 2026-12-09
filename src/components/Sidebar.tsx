@@ -147,7 +147,7 @@ export function Sidebar({
                       : 'bg-gradient-to-br from-white/90 to-[#F3EFFC]/80 dark:from-white/[0.09] dark:to-white/[0.03] text-[#6D28D9] dark:text-[#A78BFA] border border-white/80 dark:border-white/[0.1] shadow-[0_1px_4px_rgba(36,18,82,0.05)]'
                       }`}
                   >
-                    <WrapIcon name={wrap.iconName} active={active} className="w-4 h-4" />
+                    <WrapIcon name={wrap.iconName} active={active} variant="whiteBg" className="w-4 h-4" />
                     {active && (
                       <span
                         aria-hidden="true"
