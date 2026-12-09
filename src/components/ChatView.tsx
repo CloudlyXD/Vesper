@@ -518,7 +518,13 @@ export function ChatView({
 
       {/* Floating Frosted Glass iOS Composer with smooth bottom fade-out */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pb-2.5 sm:pb-5 pt-3 bg-gradient-to-t from-[#F4F2FA] via-[#F4F2FA]/60 to-transparent dark:from-[#08070D] dark:via-[#08070D]/60">
-        <div className="pointer-events-auto max-w-3xl mx-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow">
+        <div
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest('button, a, input, textarea')) return;
+            textareaRef.current?.focus();
+          }}
+          className="pointer-events-auto max-w-3xl mx-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
+        >
           {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
           {isSignedIn && (usage.state === 'warning' || usage.state === 'limit') && (
             <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl bg-amber-500/10 dark:bg-amber-400/10 text-xs text-amber-800 dark:text-amber-200 tabular-nums">
@@ -585,6 +591,13 @@ export function ChatView({
                 <span>{getModeLabel(thread.mode)}</span>
               </button>
             </div>
+
+            {/* Native label spanning the gap so tapping anywhere between controls opens the mobile keyboard */}
+            <label
+              htmlFor="vesper-chat-input"
+              className="flex-1 min-h-[36px] cursor-text"
+              aria-hidden="true"
+            />
 
             <div className="flex items-center gap-1 shrink-0">
               {draft.trim().length > 4 && (
@@ -661,9 +674,10 @@ export function ChatView({
 
           {/* Input + Send Button */}
           <div className="flex items-end gap-2">
-            <label className="flex-1 min-w-0">
+            <label htmlFor="vesper-chat-input" className="flex-1 min-w-0">
               <span className="sr-only">Message input</span>
               <textarea
+                id="vesper-chat-input"
                 ref={textareaRef}
                 rows={1}
                 value={draft}
