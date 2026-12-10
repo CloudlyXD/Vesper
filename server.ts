@@ -10,16 +10,23 @@ import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { getApp, getApps, initializeApp, type App as FirebaseAdminApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import {
+  deleteUserCustomCharacter,
   deleteUserThread,
   getAdminDatabaseSnapshot,
   getGuestQuotaFromDb,
   getSupabaseClient,
+  getUserCustomCharacters,
+  getUserPreferences,
   getUserThreads,
   logAction,
   recordChatExchange,
   recordGuestHitToDb,
+  updateUserPreferences,
+  updateUserThreadMeta,
   upsertAccount,
+  upsertUserCustomCharacter,
   type ReasoningMode,
+  type StoredCustomCharacter,
 } from './serverDb';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -512,6 +519,35 @@ async function startServer() {
     res.json({ threads });
   });
 
+  app.patch('/api/threads/:threadId', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const threadId = String(req.params.threadId ?? '');
+    const body = (req.body ?? {}) as {
+      pinned?: unknown;
+      title?: unknown;
+      mode?: unknown;
+      wrapId?: unknown;
+    };
+    const patch: { pinned?: boolean; title?: string; mode?: ReasoningMode; wrapId?: string } = {};
+    if (typeof body.pinned === 'boolean') patch.pinned = body.pinned;
+    if (typeof body.title === 'string' && body.title.trim()) patch.title = body.title.trim();
+    if (typeof body.wrapId === 'string' && body.wrapId.trim()) patch.wrapId = body.wrapId.trim();
+    if (typeof body.mode === 'string' && VALID_MODES.has(body.mode as ReasoningMode)) {
+      patch.mode = body.mode as ReasoningMode;
+    }
+    await upsertAccount(authResult.uid, authResult.email, authResult.name);
+    await updateUserThreadMeta(authResult.uid, threadId, patch, {
+      email: authResult.email,
+      ip: getClientIp(req),
+      fingerprint: req.header('x-guest-fingerprint'),
+    });
+    res.json({ ok: true });
+  });
+
   app.delete('/api/threads/:threadId', async (req: Request, res: Response) => {
     const authResult = await verifyBearerUser(req);
     if (!authResult.ok) {
@@ -520,6 +556,94 @@ async function startServer() {
     }
     const threadId = String(req.params.threadId ?? '');
     await deleteUserThread(authResult.uid, threadId, {
+      email: authResult.email,
+      ip: getClientIp(req),
+      fingerprint: req.header('x-guest-fingerprint'),
+    });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/preferences', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    await upsertAccount(authResult.uid, authResult.email, authResult.name);
+    const prefs = await getUserPreferences(authResult.uid);
+    res.json(prefs);
+  });
+
+  app.put('/api/preferences', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const body = (req.body ?? {}) as {
+      settings?: Record<string, unknown>;
+      personalization?: Record<string, unknown>;
+    };
+    await upsertAccount(authResult.uid, authResult.email, authResult.name);
+    await updateUserPreferences(authResult.uid, {
+      settings: body.settings && typeof body.settings === 'object' ? body.settings : undefined,
+      personalization:
+        body.personalization && typeof body.personalization === 'object'
+          ? body.personalization
+          : undefined,
+    });
+    res.json({ ok: true });
+  });
+
+  app.get('/api/characters', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    await upsertAccount(authResult.uid, authResult.email, authResult.name);
+    const characters = await getUserCustomCharacters(authResult.uid);
+    res.json({ characters });
+  });
+
+  app.post('/api/characters', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const body = (req.body ?? {}) as Partial<StoredCustomCharacter>;
+    if (!body.id || !body.title || !body.characterName) {
+      res.status(400).json({ error: 'Missing required character fields.' });
+      return;
+    }
+    await upsertAccount(authResult.uid, authResult.email, authResult.name);
+    await upsertUserCustomCharacter(authResult.uid, {
+      id: String(body.id),
+      title: String(body.title),
+      characterName: String(body.characterName),
+      genre: String(body.genre ?? 'Romance'),
+      tagline: String(body.tagline ?? ''),
+      premise: String(body.premise ?? ''),
+      openingScene: String(body.openingScene ?? ''),
+      personaPrompt: String(body.personaPrompt ?? ''),
+      userRole: String(body.userRole ?? ''),
+      tropes: Array.isArray(body.tropes) ? body.tropes.map(String) : [],
+      gradient: String(body.gradient ?? 'from-[#4C1D95] via-[#6D28D9] to-[#1E1035]'),
+      accentHex: String(body.accentHex ?? '#A78BFA'),
+      isCustom: true,
+    });
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/characters/:characterId', async (req: Request, res: Response) => {
+    const authResult = await verifyBearerUser(req);
+    if (!authResult.ok) {
+      res.status(authResult.status).json({ error: authResult.error });
+      return;
+    }
+    const characterId = String(req.params.characterId ?? '');
+    await deleteUserCustomCharacter(authResult.uid, characterId, {
       email: authResult.email,
       ip: getClientIp(req),
       fingerprint: req.header('x-guest-fingerprint'),

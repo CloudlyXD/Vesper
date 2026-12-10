@@ -9,7 +9,10 @@ export type MarkdownBlock =
   | { type: 'paragraph'; text: string }
   | { type: 'list'; ordered: boolean; items: string[] }
   | { type: 'blockquote'; text: string }
-  | { type: 'code'; language: string; code: string };
+  | { type: 'code'; language: string; code: string }
+  | { type: 'hr' };
+
+const HR_LINE_RE = /^(?:\*\s*){3,}$|^(?:-\s*){3,}$|^(?:_\s*){3,}$/;
 
 export function parseInlineTokens(input: string): InlineToken[] {
   const tokens: InlineToken[] = [];
@@ -73,6 +76,13 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
+    // Horizontal rule / thematic break (***, ---, ___)
+    if (HR_LINE_RE.test(trimmed)) {
+      blocks.push({ type: 'hr' });
+      i++;
+      continue;
+    }
+
     // Headings
     const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
     if (headingMatch) {
@@ -124,6 +134,7 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       i < lines.length &&
       lines[i].trim() !== '' &&
       !lines[i].trim().startsWith('```') &&
+      !HR_LINE_RE.test(lines[i].trim()) &&
       !/^(#{1,3})\s+/.test(lines[i].trim()) &&
       !lines[i].trim().startsWith('> ') &&
       !/^[-*]\s+/.test(lines[i].trim()) &&

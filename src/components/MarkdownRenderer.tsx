@@ -110,6 +110,15 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: { co
           );
         }
 
+        if (block.type === 'hr') {
+          return (
+            <hr
+              key={index}
+              className="my-4 border-0 h-px bg-black/[0.08] dark:bg-white/[0.1]"
+            />
+          );
+        }
+
         if (block.type === 'code') {
           return <CodeCard key={index} language={block.language} code={block.code} />;
         }

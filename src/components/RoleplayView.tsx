@@ -1,4 +1,11 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { motion, useMotionValue, useSpring, useTransform } from 'motion/react';
+import {
+  VESPER_BOUNCE_SPRING,
+  VESPER_EASE,
+  VESPER_SPRING,
+  scrollReveal,
+} from '../utils/motion';
 import {
   ArrowLeft,
   BookOpen,
@@ -36,15 +43,60 @@ interface RoleplayViewProps {
 
 const StoryCard = memo(function StoryCard({
   story,
+  index = 0,
   onSelect,
   onDelete,
 }: {
   story: RoleplayStory;
+  index?: number;
   onSelect: (story: RoleplayStory) => void;
   onDelete?: (id: string) => void;
 }) {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const mouseX = useMotionValue(0);
+  const mouseY = useMotionValue(0);
+  const rotateX = useSpring(useTransform(mouseY, [-0.5, 0.5], [3.5, -3.5]), {
+    stiffness: 340,
+    damping: 26,
+  });
+  const rotateY = useSpring(useTransform(mouseX, [-0.5, 0.5], [-3.5, 3.5]), {
+    stiffness: 340,
+    damping: 26,
+  });
+
   return (
-    <div className="group relative flex flex-col rounded-[24px] bg-white/88 dark:bg-[#161224]/92 border border-black/[0.06] dark:border-white/[0.09] shadow-[0_6px_22px_rgba(24,12,60,0.055)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.42)] overflow-hidden transition-transform duration-150 hover:-translate-y-0.5">
+    <motion.div
+      ref={cardRef}
+      initial={{ opacity: 0, y: 14, scale: 0.985 }}
+      whileInView={{ opacity: 1, y: 0, scale: 1 }}
+      viewport={{ once: true, amount: 0.1 }}
+      transition={{
+        duration: 0.3,
+        delay: Math.min(index, 5) * 0.04,
+        ease: VESPER_EASE,
+      }}
+      whileHover={{
+        y: -4,
+        boxShadow: '0 18px 36px rgba(38, 18, 92, 0.14)',
+      }}
+      whileTap={{ scale: 0.975 }}
+      style={{
+        rotateX,
+        rotateY,
+        transformPerspective: 900,
+      }}
+      onPointerMove={(e) => {
+        if (e.pointerType !== 'mouse' || !cardRef.current) return;
+        const rect = cardRef.current.getBoundingClientRect();
+        mouseX.set((e.clientX - rect.left) / rect.width - 0.5);
+        mouseY.set((e.clientY - rect.top) / rect.height - 0.5);
+      }}
+      onPointerLeave={() => {
+        mouseX.set(0);
+        mouseY.set(0);
+      }}
+      className="group relative flex flex-col rounded-[24px] bg-white/88 dark:bg-[#161224]/92 border border-black/[0.06] dark:border-white/[0.09] shadow-[0_6px_22px_rgba(24,12,60,0.055)] dark:shadow-[0_10px_28px_rgba(0,0,0,0.42)] overflow-hidden"
+    >
       {/* Cinematic Poster Header */}
       <button
         type="button"
@@ -118,7 +170,7 @@ const StoryCard = memo(function StoryCard({
           <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
         </button>
       )}
-    </div>
+    </motion.div>
   );
 });
 
@@ -140,7 +192,7 @@ const StoryCarouselRow = memo(function StoryCarouselRow({
   if (stories.length === 0 && !leadingCard) return null;
 
   return (
-    <section className="space-y-3">
+    <motion.section {...scrollReveal} className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
         <div>
           <h2 className="text-base sm:text-lg font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA]">
@@ -152,23 +204,24 @@ const StoryCarouselRow = memo(function StoryCarouselRow({
         </div>
       </div>
 
-      <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pt-3 pb-4 -mt-3 -mx-4 px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {leadingCard && (
           <div className="w-[232px] sm:w-[252px] shrink-0">
             {leadingCard}
           </div>
         )}
-        {stories.map((story) => (
+        {stories.map((story, idx) => (
           <div key={story.id} className="w-[244px] sm:w-[264px] shrink-0">
             <StoryCard
               story={story}
+              index={idx}
               onSelect={onSelectStory}
               onDelete={onDeleteStory}
             />
           </div>
         ))}
       </div>
-    </section>
+    </motion.section>
   );
 });
 
@@ -409,27 +462,25 @@ export function RoleplayView({
         onTouchStart={wakeRpBar}
       >
         {/* Floating glass Back to Theater + Story Title pills (fade out on scroll down, reappear on scroll up) */}
-        <div className="pointer-events-none bg-transparent border-0 shadow-none absolute top-[66px] md:top-3 inset-x-3 sm:inset-x-6 lg:inset-x-10 z-20 flex items-center justify-between gap-2.5">
+        <div className="pointer-events-none bg-transparent border-0 shadow-none absolute top-[66px] md:top-[74px] inset-x-3 sm:inset-x-6 lg:inset-x-10 z-20 flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={onExitRpThread}
             tabIndex={rpBarVisible ? 0 : -1}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-2xl text-xs font-medium ios-glass border text-[#14111E] dark:text-[#F4F2FA] transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform] active:scale-[0.97] shrink-0 ${
-              rpBarVisible
-                ? 'pointer-events-auto opacity-100 translate-y-0'
-                : 'pointer-events-none opacity-0 -translate-y-2'
-            }`}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-2xl text-xs font-medium ios-glass border text-[#14111E] dark:text-[#F4F2FA] transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform] active:scale-[0.97] shrink-0 ${rpBarVisible
+              ? 'pointer-events-auto opacity-100 translate-y-0'
+              : 'pointer-events-none opacity-0 -translate-y-2'
+              }`}
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Back to Theater</span>
           </button>
 
           <span
-            className={`px-3.5 py-2 min-h-[36px] inline-flex items-center rounded-2xl text-xs font-medium ios-glass border text-[#14111E] dark:text-[#F4F2FA] transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform] truncate max-w-[54vw] sm:max-w-xs ${
-              rpBarVisible
-                ? 'pointer-events-auto opacity-100 translate-y-0'
-                : 'pointer-events-none opacity-0 -translate-y-2'
-            }`}
+            className={`px-3.5 py-2 min-h-[36px] inline-flex items-center rounded-2xl text-xs font-medium ios-glass border text-[#14111E] dark:text-[#F4F2FA] transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform] truncate max-w-[54vw] sm:max-w-xs ${rpBarVisible
+              ? 'pointer-events-auto opacity-100 translate-y-0'
+              : 'pointer-events-none opacity-0 -translate-y-2'
+              }`}
           >
             <span className="truncate">{activeRpThread.title}</span>
           </span>
@@ -449,19 +500,22 @@ export function RoleplayView({
     return (
       <div
         ref={scrollRef}
-        className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[72px] md:py-6 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] md:pb-12"
+        className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[72px] md:pt-20 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] md:pb-12"
       >
         <div className="max-w-5xl mx-auto space-y-4">
           {/* Independent Top Action Bar */}
           <div className="flex items-center justify-between gap-3">
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.94 }}
+              transition={VESPER_BOUNCE_SPRING}
               onClick={() => setSelectedStory(null)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08] transition-transform active:scale-[0.97]"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Back to Stories</span>
-            </button>
+            </motion.button>
 
             {selectedStory.isCustom && (
               <button
@@ -614,21 +668,24 @@ export function RoleplayView({
     return (
       <div
         ref={scrollRef}
-        className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[72px] md:py-6 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] md:pb-12"
+        className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[72px] md:pt-20 pb-[calc(2.5rem+env(safe-area-inset-bottom,0px))] md:pb-12"
       >
         <div className="max-w-5xl mx-auto space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <button
+            <motion.button
               type="button"
+              whileHover={{ scale: 1.03 }}
+              whileTap={{ scale: 0.94 }}
+              transition={VESPER_BOUNCE_SPRING}
               onClick={() => {
                 setCreateOpen(false);
                 setFormError(null);
               }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08] transition-transform active:scale-[0.97]"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Back to Stories</span>
-            </button>
+            </motion.button>
           </div>
 
           <div className="space-y-1">
@@ -646,7 +703,7 @@ export function RoleplayView({
               <span className="block text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
                 Live Card Preview
               </span>
-              <StoryCard story={previewStory} onSelect={() => {}} />
+              <StoryCard story={previewStory} onSelect={() => { }} />
             </aside>
 
             {/* Independent Form Surface */}
@@ -727,11 +784,10 @@ export function RoleplayView({
                         key={g}
                         type="button"
                         onClick={() => setCharGenre(g)}
-                        className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${
-                          charGenre === g
-                            ? 'ios-plum-button text-white'
-                            : 'bg-black/[0.045] dark:bg-white/[0.07] text-[#4A4361] dark:text-[#C5BEDB]'
-                        }`}
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors ${charGenre === g
+                          ? 'ios-plum-button text-white'
+                          : 'bg-black/[0.045] dark:bg-white/[0.07] text-[#4A4361] dark:text-[#C5BEDB]'
+                          }`}
                       >
                         {g}
                       </button>
@@ -746,11 +802,10 @@ export function RoleplayView({
                       aria-label={c.label}
                       title={c.label}
                       onClick={() => setCoverIdx(idx)}
-                      className={`w-8 h-8 rounded-full bg-gradient-to-br ${c.gradient} transition-transform ${
-                        coverIdx === idx
-                          ? 'ring-2 ring-offset-2 ring-[#6D28D9] dark:ring-[#A78BFA] scale-110'
-                          : 'opacity-80 hover:opacity-100'
-                      }`}
+                      className={`w-8 h-8 rounded-full bg-gradient-to-br ${c.gradient} transition-transform ${coverIdx === idx
+                        ? 'ring-2 ring-offset-2 ring-[#6D28D9] dark:ring-[#A78BFA] scale-110'
+                        : 'opacity-80 hover:opacity-100'
+                        }`}
                     />
                   ))}
                 </div>
@@ -778,11 +833,10 @@ export function RoleplayView({
                         key={trope}
                         type="button"
                         onClick={() => toggleTrope(trope)}
-                        className={`px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors ${
-                          picked
-                            ? 'bg-[#6D28D9]/15 dark:bg-[#8B5CF6]/25 text-[#5B21B6] dark:text-[#DDD6FE] ring-1 ring-[#6D28D9]/40'
-                            : 'bg-black/[0.045] dark:bg-white/[0.06] text-[#645E78] dark:text-[#9E97B5]'
-                        }`}
+                        className={`px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors ${picked
+                          ? 'bg-[#6D28D9]/15 dark:bg-[#8B5CF6]/25 text-[#5B21B6] dark:text-[#DDD6FE] ring-1 ring-[#6D28D9]/40'
+                          : 'bg-black/[0.045] dark:bg-white/[0.06] text-[#645E78] dark:text-[#9E97B5]'
+                          }`}
                       >
                         {trope}
                       </button>
@@ -911,19 +965,19 @@ export function RoleplayView({
   return (
     <div
       ref={scrollRef}
-      className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[84px] md:py-7 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10"
+      className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[84px] md:pt-20 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10"
     >
       <div className="max-w-6xl mx-auto space-y-7">
-          {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-1">
-              <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">
-                Roleplay Theater
-              </h1>
-              <p className="text-sm text-[#645E78] dark:text-[#9E97B5]">
-                Pick a story, choose your tropes, or build your own character to step inside.
-              </p>
-            </div>
+        {/* Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="space-y-1">
+            <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">
+              Roleplay Theater
+            </h1>
+            <p className="text-sm text-[#645E78] dark:text-[#9E97B5]">
+              Pick a story, choose your tropes, or build your own character to step inside.
+            </p>
+          </div>
 
           {canAddCustom ? (
             <button
@@ -1027,11 +1081,10 @@ export function RoleplayView({
                       aria-selected={idx === featuredIdx % featuredStories.length}
                       aria-label={`Show ${item.title}`}
                       onClick={() => setFeaturedIdx(idx)}
-                      className={`h-2 rounded-full transition-all ${
-                        idx === featuredIdx % featuredStories.length
-                          ? 'w-6 bg-white'
-                          : 'w-2 bg-white/40 hover:bg-white/70'
-                      }`}
+                      className={`h-2 rounded-full transition-all ${idx === featuredIdx % featuredStories.length
+                        ? 'w-6 bg-white'
+                        : 'w-2 bg-white/40 hover:bg-white/70'
+                        }`}
                     />
                   ))}
                 </div>
@@ -1046,18 +1099,27 @@ export function RoleplayView({
             {ROLEPLAY_GENRES.map((g) => {
               const active = genre === g;
               return (
-                <button
+                <motion.button
                   key={g}
                   type="button"
+                  whileTap={{ scale: 0.94 }}
+                  transition={VESPER_BOUNCE_SPRING}
                   onClick={() => setGenre(g)}
-                  className={`px-3.5 py-2 min-h-[36px] rounded-full text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${
-                    active
-                      ? 'ios-plum-button text-white'
-                      : 'bg-white/80 dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-[#4A4361] dark:text-[#C5BEDB] hover:bg-white dark:hover:bg-white/[0.1]'
-                  }`}
+                  className={`relative px-3.5 py-2 min-h-[36px] rounded-full text-xs font-medium whitespace-nowrap transition-colors shrink-0 ${active
+                    ? 'text-white'
+                    : 'bg-white/80 dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-[#4A4361] dark:text-[#C5BEDB] hover:bg-white dark:hover:bg-white/[0.1]'
+                    }`}
                 >
-                  {g}
-                </button>
+                  {active && (
+                    <motion.span
+                      layoutId="rp-genre-pill"
+                      transition={VESPER_SPRING}
+                      aria-hidden="true"
+                      className="absolute inset-0 rounded-full ios-plum-button shadow-[0_4px_14px_rgba(109,40,217,0.28)]"
+                    />
+                  )}
+                  <span className="relative z-10">{g}</span>
+                </motion.button>
               );
             })}
           </div>
@@ -1091,7 +1153,7 @@ export function RoleplayView({
                     Your active Roleplay stories — pick up right where you left off
                   </p>
                 </div>
-                <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pb-2 -mx-4 px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <div className="flex gap-3.5 overflow-x-auto overscroll-x-contain pt-3 pb-4 -mt-3 -mx-4 px-4 sm:mx-0 sm:px-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {rpThreads.map((rp) => {
                     const story = allStories.find(
                       (s) => s.id === (rp.storyId ?? rp.wrapId),
@@ -1110,9 +1172,8 @@ export function RoleplayView({
                           className="text-left flex-1 flex flex-col focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
                         >
                           <div
-                            className={`relative h-24 w-full bg-gradient-to-br ${
-                              story?.gradient ?? 'from-[#3B1764] via-[#6D28D9] to-[#1E1035]'
-                            } p-3.5 flex flex-col justify-between overflow-hidden`}
+                            className={`relative h-24 w-full bg-gradient-to-br ${story?.gradient ?? 'from-[#3B1764] via-[#6D28D9] to-[#1E1035]'
+                              } p-3.5 flex flex-col justify-between overflow-hidden`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-black/35 text-white/95 border border-white/15">
@@ -1234,10 +1295,11 @@ export function RoleplayView({
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredStories.map((story) => (
+            {filteredStories.map((story, idx) => (
               <StoryCard
                 key={story.id}
                 story={story}
+                index={idx}
                 onSelect={setSelectedStory}
                 onDelete={story.isCustom ? onDeleteCharacter : undefined}
               />

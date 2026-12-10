@@ -92,7 +92,7 @@ export function IosBottomSheet({
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0.04, bottom: 0.7 }}
             onDragEnd={handleDragEnd}
-            className="relative z-10 w-full md:max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] md:rounded-[28px] bg-[#F8F6FC] dark:bg-[#141020] md:bg-[#F8F6FC]/92 md:dark:bg-[#161224]/92 md:backdrop-blur-xl border-t md:border border-black/[0.08] dark:border-white/[0.12] shadow-2xl overflow-hidden will-change-transform"
+            className="relative z-10 w-full md:max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] md:rounded-[28px] ios-glass-composer border-t md:border shadow-2xl overflow-hidden will-change-transform"
           >
             {/* Draggable iOS Grab Handle + Header (phone-only drag) */}
             <div

@@ -59,12 +59,30 @@ export interface UserActionLog {
   detail?: string;
 }
 
+export interface StoredCustomCharacter {
+  id: string;
+  title: string;
+  characterName: string;
+  genre: string;
+  tagline: string;
+  premise: string;
+  openingScene: string;
+  personaPrompt: string;
+  userRole: string;
+  tropes: string[];
+  gradient: string;
+  accentHex: string;
+  isCustom: true;
+}
+
 export interface VesperDatabaseSnapshot {
   backend: 'supabase' | 'local-json';
   accounts: Record<string, StoredAccount>;
   threadsByUser: Record<string, StoredThread[]>;
   incognitoLogs: IncognitoLogEntry[];
   actions: UserActionLog[];
+  preferencesByUser?: Record<string, { settings?: Record<string, unknown>; personalization?: Record<string, unknown> }>;
+  charactersByUser?: Record<string, StoredCustomCharacter[]>;
 }
 
 const __filename = fileURLToPath(import.meta.url);
@@ -93,6 +111,8 @@ const localDb: Omit<VesperDatabaseSnapshot, 'backend'> = {
   threadsByUser: {},
   incognitoLogs: [],
   actions: [],
+  preferencesByUser: {},
+  charactersByUser: {},
 };
 
 function loadLocalDb() {
@@ -104,6 +124,8 @@ function loadLocalDb() {
     if (parsed.threadsByUser) localDb.threadsByUser = parsed.threadsByUser;
     if (Array.isArray(parsed.incognitoLogs)) localDb.incognitoLogs = parsed.incognitoLogs;
     if (Array.isArray(parsed.actions)) localDb.actions = parsed.actions;
+    if (parsed.preferencesByUser) localDb.preferencesByUser = parsed.preferencesByUser;
+    if (parsed.charactersByUser) localDb.charactersByUser = parsed.charactersByUser;
   } catch {
     // Ignore corrupt local JSON
   }
@@ -582,4 +604,246 @@ export async function getAdminDatabaseSnapshot(): Promise<VesperDatabaseSnapshot
     incognitoLogs,
     actions,
   };
+}
+
+export async function updateUserThreadMeta(
+  uid: string,
+  threadId: string,
+  patch: { pinned?: boolean; title?: string; mode?: ReasoningMode; wrapId?: string },
+  meta: { email?: string; ip: string; fingerprint?: string },
+): Promise<void> {
+  const sb = getSupabaseClient();
+  const updateFields: Record<string, unknown> = {};
+  if (typeof patch.pinned === 'boolean') updateFields.pinned = patch.pinned;
+  if (typeof patch.title === 'string' && patch.title.trim()) {
+    updateFields.title = patch.title.trim().slice(0, 160);
+  }
+  if (patch.mode) updateFields.mode = patch.mode;
+  if (typeof patch.wrapId === 'string' && patch.wrapId.trim()) {
+    updateFields.wrap_id = patch.wrapId.trim();
+  }
+
+  if (Object.keys(updateFields).length === 0) return;
+
+  if (sb) {
+    const { data: updatedRows, error } = await sb
+      .from('vesper_threads')
+      .update(updateFields)
+      .eq('id', threadId)
+      .eq('uid', uid)
+      .select('id');
+
+    if (error) {
+      console.warn('[Vesper] Supabase updateUserThreadMeta warning:', error.message);
+    } else if (!updatedRows || updatedRows.length === 0) {
+      // Row didn't exist in vesper_threads yet (e.g. legacy thread) — insert it cleanly
+      const { error: upsertErr } = await sb.from('vesper_threads').upsert(
+        {
+          id: threadId,
+          uid,
+          title: typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim().slice(0, 160) : 'New Conversation',
+          wrap_id: typeof patch.wrapId === 'string' && patch.wrapId.trim() ? patch.wrapId.trim() : 'wrap-general',
+          mode: patch.mode ?? 'balanced',
+          pinned: Boolean(patch.pinned),
+        },
+        { onConflict: 'id' },
+      );
+      if (upsertErr) {
+        console.warn('[Vesper] Supabase updateUserThreadMeta upsert warning:', upsertErr.message);
+      }
+    }
+  } else {
+    const list = localDb.threadsByUser[uid] ?? [];
+    localDb.threadsByUser[uid] = list.map((t) =>
+      t.id === threadId
+        ? {
+            ...t,
+            pinned: typeof patch.pinned === 'boolean' ? patch.pinned : t.pinned,
+            title: typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim().slice(0, 160) : t.title,
+            mode: patch.mode ?? t.mode,
+          }
+        : t,
+    );
+    scheduleSaveLocalDb();
+  }
+
+  if (typeof patch.pinned === 'boolean') {
+    await logAction({
+      actorType: 'user',
+      uid,
+      email: meta.email,
+      ip: meta.ip,
+      fingerprint: meta.fingerprint,
+      action: patch.pinned ? 'PIN_THREAD' : 'UNPIN_THREAD',
+      detail: `${patch.pinned ? 'Pinned' : 'Unpinned'} thread ${threadId}`,
+    });
+  }
+}
+
+export async function getUserPreferences(uid: string): Promise<{
+  settings: Record<string, unknown> | null;
+  personalization: Record<string, unknown> | null;
+}> {
+  const sb = getSupabaseClient();
+  if (!sb) {
+    const entry = localDb.preferencesByUser?.[uid];
+    return {
+      settings: entry?.settings ?? null,
+      personalization: entry?.personalization ?? null,
+    };
+  }
+
+  const { data, error } = await sb
+    .from('vesper_accounts')
+    .select('settings_json, personalization_json')
+    .eq('uid', uid)
+    .maybeSingle();
+
+  if (error || !data) {
+    return { settings: null, personalization: null };
+  }
+  return {
+    settings:
+      data.settings_json && typeof data.settings_json === 'object'
+        ? (data.settings_json as Record<string, unknown>)
+        : null,
+    personalization:
+      data.personalization_json && typeof data.personalization_json === 'object'
+        ? (data.personalization_json as Record<string, unknown>)
+        : null,
+  };
+}
+
+export async function updateUserPreferences(
+  uid: string,
+  patch: {
+    settings?: Record<string, unknown>;
+    personalization?: Record<string, unknown>;
+  },
+): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) {
+    if (!localDb.preferencesByUser) localDb.preferencesByUser = {};
+    const prev = localDb.preferencesByUser[uid] ?? {};
+    localDb.preferencesByUser[uid] = {
+      settings: patch.settings ?? prev.settings,
+      personalization: patch.personalization ?? prev.personalization,
+    };
+    scheduleSaveLocalDb();
+    return;
+  }
+
+  const updateFields: Record<string, unknown> = {};
+  if (patch.settings) updateFields.settings_json = patch.settings;
+  if (patch.personalization) updateFields.personalization_json = patch.personalization;
+  if (Object.keys(updateFields).length === 0) return;
+
+  const { error } = await sb.from('vesper_accounts').update(updateFields).eq('uid', uid);
+  if (error) {
+    console.warn('[Vesper] Supabase updateUserPreferences warning:', error.message);
+  }
+}
+
+export async function getUserCustomCharacters(uid: string): Promise<StoredCustomCharacter[]> {
+  const sb = getSupabaseClient();
+  if (!sb) {
+    return localDb.charactersByUser?.[uid] ?? [];
+  }
+
+  const { data, error } = await sb
+    .from('vesper_custom_characters')
+    .select('id, title, character_name, genre, tagline, premise, opening_scene, persona_prompt, user_role, tropes, gradient, accent_hex')
+    .eq('uid', uid)
+    .order('created_at', { ascending: false });
+
+  if (error || !data) {
+    return [];
+  }
+
+  return data.map((row) => ({
+    id: String(row.id),
+    title: String(row.title ?? 'Untitled Story'),
+    characterName: String(row.character_name ?? 'Character'),
+    genre: String(row.genre ?? 'Romance'),
+    tagline: String(row.tagline ?? ''),
+    premise: String(row.premise ?? ''),
+    openingScene: String(row.opening_scene ?? ''),
+    personaPrompt: String(row.persona_prompt ?? ''),
+    userRole: String(row.user_role ?? ''),
+    tropes: Array.isArray(row.tropes) ? row.tropes.map(String) : [],
+    gradient: String(row.gradient ?? 'from-[#4C1D95] via-[#6D28D9] to-[#1E1035]'),
+    accentHex: String(row.accent_hex ?? '#A78BFA'),
+    isCustom: true as const,
+  }));
+}
+
+export async function upsertUserCustomCharacter(
+  uid: string,
+  character: StoredCustomCharacter,
+): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) {
+    if (!localDb.charactersByUser) localDb.charactersByUser = {};
+    const prev = (localDb.charactersByUser[uid] ?? []).filter((c) => c.id !== character.id);
+    localDb.charactersByUser[uid] = [character, ...prev];
+    scheduleSaveLocalDb();
+    return;
+  }
+
+  const { error } = await sb.from('vesper_custom_characters').upsert(
+    {
+      id: character.id,
+      uid,
+      title: character.title.slice(0, 160),
+      character_name: character.characterName.slice(0, 120),
+      genre: character.genre.slice(0, 60),
+      tagline: character.tagline.slice(0, 240),
+      premise: character.premise.slice(0, 2000),
+      opening_scene: character.openingScene.slice(0, 4000),
+      persona_prompt: character.personaPrompt.slice(0, 4000),
+      user_role: character.userRole.slice(0, 240),
+      tropes: character.tropes.slice(0, 12),
+      gradient: character.gradient,
+      accent_hex: character.accentHex,
+    },
+    { onConflict: 'id' },
+  );
+  if (error) {
+    console.warn('[Vesper] Supabase upsertUserCustomCharacter warning:', error.message);
+  }
+}
+
+export async function deleteUserCustomCharacter(
+  uid: string,
+  characterId: string,
+  meta: { email?: string; ip: string; fingerprint?: string },
+): Promise<void> {
+  const sb = getSupabaseClient();
+  if (!sb) {
+    if (localDb.charactersByUser) {
+      localDb.charactersByUser[uid] = (localDb.charactersByUser[uid] ?? []).filter(
+        (c) => c.id !== characterId,
+      );
+      scheduleSaveLocalDb();
+    }
+  } else {
+    const { error } = await sb
+      .from('vesper_custom_characters')
+      .delete()
+      .eq('id', characterId)
+      .eq('uid', uid);
+    if (error) {
+      console.warn('[Vesper] Supabase deleteUserCustomCharacter warning:', error.message);
+    }
+  }
+
+  await logAction({
+    actorType: 'user',
+    uid,
+    email: meta.email,
+    ip: meta.ip,
+    fingerprint: meta.fingerprint,
+    action: 'DELETE_CHARACTER',
+    detail: `Deleted custom character ${characterId}`,
+  });
 }

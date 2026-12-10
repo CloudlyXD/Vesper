@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
+  VESPER_BOUNCE_SPRING,
+  VESPER_EASE,
+  VESPER_SPRING,
+  fadeSlideItem,
+  staggerContainer,
+} from '../utils/motion';
+import {
+  ArrowDown,
   ArrowUp,
   AudioLines,
   Calendar,
@@ -114,7 +123,9 @@ function StreamingMarkdown({
 }) {
   const [visibleLen, setVisibleLen] = useState(content.length);
   const visibleLenRef = useRef(visibleLen);
+  const onProgressRef = useRef(onProgress);
   visibleLenRef.current = visibleLen;
+  onProgressRef.current = onProgress;
 
   useEffect(() => {
     if (!streaming) {
@@ -133,14 +144,14 @@ function StreamingMarkdown({
       const next = Math.min(target, current + step);
       visibleLenRef.current = next;
       setVisibleLen(next);
-      onProgress?.();
+      onProgressRef.current?.();
       if (next < target) {
         rafId = requestAnimationFrame(tick);
       }
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [content, streaming, onProgress]);
+  }, [content, streaming]);
 
   const displayed = streaming ? content.slice(0, visibleLen) : content;
   return <MarkdownRenderer content={displayed} />;
@@ -189,6 +200,9 @@ export function ChatView({
     typeof window !== 'undefined' ? window.innerWidth : 0,
   );
   const shouldAutoScrollRef = useRef(true);
+  const feedContentRef = useRef<HTMLDivElement | null>(null);
+  const touchStartYRef = useRef<number | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
   const prevThreadIdRef = useRef(thread.id);
   const prevMsgCountRef = useRef(thread.messages.length);
 
@@ -199,21 +213,47 @@ export function ChatView({
   const scrollToTop = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    el.scrollTo({ top: 0, behavior: 'auto' });
+    el.scrollTop = 0;
   };
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    el.scrollTo({ top: el.scrollHeight, behavior });
+    if (behavior === 'auto') {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    }
   };
 
   const handleFeedScroll = () => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
-    shouldAutoScrollRef.current = distanceFromBottom < 100;
+    if (distanceFromBottom < 36) {
+      shouldAutoScrollRef.current = true;
+    }
+    setShowScrollDown(thread.messages.length > 0 && distanceFromBottom > 140);
   };
+
+  const handleScrollToBottomClick = () => {
+    shouldAutoScrollRef.current = true;
+    setShowScrollDown(false);
+    scrollToBottom('smooth');
+  };
+
+  // Follow DOM height growth during live streaming (bulletproof across every message)
+  useEffect(() => {
+    const contentEl = feedContentRef.current;
+    if (!contentEl || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (shouldAutoScrollRef.current && prevMsgCountRef.current > 0) {
+        scrollToBottom('auto');
+      }
+    });
+    observer.observe(contentEl);
+    return () => observer.disconnect();
+  }, []);
 
   // Auto-align smoothly on thread switch or when a new message is added
   useEffect(() => {
@@ -223,6 +263,7 @@ export function ChatView({
     prevMsgCountRef.current = thread.messages.length;
 
     if (thread.messages.length === 0) {
+      setShowScrollDown(false);
       requestAnimationFrame(() => {
         scrollToTop();
       });
@@ -231,19 +272,17 @@ export function ChatView({
 
     if (threadChanged || messageAdded) {
       shouldAutoScrollRef.current = true;
+      setShowScrollDown(false);
       requestAnimationFrame(() => {
         scrollToBottom(threadChanged ? 'auto' : 'smooth');
       });
     }
   }, [thread.id, thread.messages.length]);
 
-  // Follow streaming AI tokens frame-by-frame without jitter (unless user scrolled up)
+  // Follow streaming AI tokens immediately (never cancel rAF mid-stream) unless user scrolled up
   useEffect(() => {
     if (thread.messages.length === 0 || !shouldAutoScrollRef.current) return;
-    const raf = requestAnimationFrame(() => {
-      scrollToBottom('auto');
-    });
-    return () => cancelAnimationFrame(raf);
+    scrollToBottom('auto');
   }, [lastMessageText, lastMessageError, isStreaming, thread.messages.length]);
 
   // Keep latest message aligned and tighten bottom gap when mobile virtual keyboard opens/closes
@@ -380,11 +419,30 @@ export function ChatView({
       <div
         ref={scrollContainerRef}
         onScroll={handleFeedScroll}
-        className={`flex-1 overflow-y-auto [overflow-anchor:none] vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${
-          activeStory ? 'pt-[112px] md:pt-14' : 'pt-[88px] md:pt-7'
-        }`}
+        onWheel={(e) => {
+          if (e.deltaY < 0) {
+            shouldAutoScrollRef.current = false;
+          }
+        }}
+        onTouchStart={(e) => {
+          touchStartYRef.current = e.touches[0]?.clientY ?? null;
+        }}
+        onTouchMove={(e) => {
+          const y = e.touches[0]?.clientY;
+          if (y != null && touchStartYRef.current != null && y - touchStartYRef.current > 8) {
+            shouldAutoScrollRef.current = false;
+          }
+        }}
+        onPointerDown={(e) => {
+          // Clicking/dragging the scrollbar track itself should pause auto-follow
+          if (e.target === e.currentTarget) {
+            shouldAutoScrollRef.current = false;
+          }
+        }}
+        className={`flex-1 overflow-y-auto [overflow-anchor:none] vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${activeStory ? 'pt-[112px] md:pt-24' : 'pt-[88px] md:pt-20'
+          }`}
       >
-        <div className="max-w-3xl mx-auto">
+        <div ref={feedContentRef} className="max-w-3xl mx-auto">
           {isWaitingCloudMessages ? (
             <div className="py-8 space-y-5 animate-pulse">
               <div className="h-5 w-44 rounded-lg bg-black/[0.06] dark:bg-white/[0.08]" />
@@ -392,9 +450,21 @@ export function ChatView({
               <div className="h-16 w-3/4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] ml-auto" />
             </div>
           ) : !hasMessages ? (
-            <div className="py-6 sm:py-12 space-y-8">
-              <div className="space-y-3.5">
-                <VesperMark className="w-11 h-11" />
+            <motion.div
+              initial="hidden"
+              animate="visible"
+              variants={staggerContainer}
+              className="py-6 sm:py-12 space-y-8"
+            >
+              <motion.div variants={fadeSlideItem} className="space-y-3.5">
+                <motion.div
+                  initial={{ scale: 0.85, rotate: -6, opacity: 0 }}
+                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  className="inline-block"
+                >
+                  <VesperMark className="w-11 h-11" />
+                </motion.div>
                 <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-xl">
                   {nickname?.trim()
                     ? `How can I help today, ${nickname.trim()}?`
@@ -415,10 +485,10 @@ export function ChatView({
                   </button>
                   .
                 </p>
-              </div>
+              </motion.div>
 
               {/* Everyday Quick Action Pills */}
-              <div className="flex flex-wrap gap-2">
+              <motion.div variants={staggerContainer} className="flex flex-wrap gap-2">
                 {EVERYDAY_QUICK_STARTERS.map((item) => {
                   const QuickIcon =
                     item.id === 'write'
@@ -429,9 +499,17 @@ export function ChatView({
                           ? Lightbulb
                           : UtensilsCrossed;
                   return (
-                    <button
+                    <motion.button
                       key={item.id}
                       type="button"
+                      variants={fadeSlideItem}
+                      whileHover={{
+                        y: -2,
+                        scale: 1.03,
+                        boxShadow: '0 8px 20px rgba(109, 40, 217, 0.14)',
+                      }}
+                      whileTap={{ scale: 0.94 }}
+                      transition={VESPER_BOUNCE_SPRING}
                       onClick={() => {
                         if (atQuotaLimit) {
                           if (isSignedIn) {
@@ -443,25 +521,32 @@ export function ChatView({
                         }
                         onSendMessage(item.prompt);
                       }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-full text-xs font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08] transition-all active:scale-[0.97]"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-full text-xs font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
                     >
                       <QuickIcon className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
                       <span>{item.label}</span>
-                    </button>
+                    </motion.button>
                   );
                 })}
-              </div>
+              </motion.div>
 
               {/* Starter Prompts */}
-              <div className="space-y-2.5">
+              <motion.div variants={fadeSlideItem} className="space-y-2.5">
                 <span className="block text-xs font-medium text-[#645E78] dark:text-[#9E97B5]">
                   Try asking
                 </span>
-                <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07] rounded-3xl ios-glass-card overflow-hidden">
+                <motion.div
+                  variants={staggerContainer}
+                  className="divide-y divide-black/[0.05] dark:divide-white/[0.07] rounded-3xl ios-glass-card overflow-hidden"
+                >
                   {activeWrap.starterPrompts.map((prompt) => (
-                    <button
+                    <motion.button
                       key={prompt}
                       type="button"
+                      variants={fadeSlideItem}
+                      whileHover={{ x: 3 }}
+                      whileTap={{ scale: 0.99 }}
+                      transition={VESPER_SPRING}
                       onClick={() => {
                         if (atQuotaLimit) {
                           if (isSignedIn) {
@@ -473,18 +558,18 @@ export function ChatView({
                         }
                         onSendMessage(prompt);
                       }}
-                      className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px] text-left text-sm text-[#1E1930] dark:text-[#E5E0F5] hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors active:scale-[0.995]"
+                      className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px] text-left text-sm text-[#1E1930] dark:text-[#E5E0F5] hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors"
                     >
                       <span className="leading-snug">{prompt}</span>
                       <ArrowUp
                         className="w-4 h-4 rotate-45 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
                         aria-hidden="true"
                       />
-                    </button>
+                    </motion.button>
                   ))}
-                </div>
-              </div>
-            </div>
+                </motion.div>
+              </motion.div>
+            </motion.div>
           ) : (
             <div className={settings.compactDensity ? 'space-y-4' : 'space-y-6'}>
               {activeStory && (
@@ -529,7 +614,13 @@ export function ChatView({
 
                 if (isUser) {
                   return (
-                    <div key={msg.id} className="flex justify-end">
+                    <motion.div
+                      key={msg.id}
+                      initial={{ opacity: 0, y: 12, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      transition={{ duration: 0.24, ease: VESPER_EASE }}
+                      className="flex justify-end"
+                    >
                       <div className="max-w-[85%] sm:max-w-[75%] space-y-2">
                         {msg.attachment && (
                           <div className="rounded-2xl overflow-hidden border border-[#E2DCF0] dark:border-[#2A2440] bg-white dark:bg-[#151220] ml-auto max-w-[240px]">
@@ -545,12 +636,18 @@ export function ChatView({
                           <p className="whitespace-pre-wrap">{msg.text}</p>
                         </div>
                       </div>
-                    </div>
+                    </motion.div>
                   );
                 }
 
                 return (
-                  <article key={msg.id} className="space-y-2.5">
+                  <motion.article
+                    key={msg.id}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.26, ease: VESPER_EASE }}
+                    className="space-y-2.5"
+                  >
                     <div className="flex items-center gap-2 text-xs text-[#645E78] dark:text-[#9E97B5] tabular-nums">
                       <span className="font-semibold text-[#14111E] dark:text-[#F4F2FA]">
                         {activeStory ? activeStory.characterName : activeWrap.name}
@@ -610,41 +707,53 @@ export function ChatView({
 
                     {msg.text && !msg.error && (
                       <div className="flex items-center gap-1">
-                        <button
+                        <motion.button
                           type="button"
+                          whileHover={{ scale: 1.04 }}
+                          whileTap={{ scale: 0.92 }}
+                          transition={VESPER_BOUNCE_SPRING}
                           onClick={() => handleCopyMessage(msg.id, msg.text)}
                           aria-label={copiedId === msg.id ? 'Response copied' : 'Copy response'}
                           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white transition-colors"
                         >
                           {copiedId === msg.id ? (
-                            <>
+                            <motion.span
+                              key="copied"
+                              initial={{ scale: 0.75, opacity: 0 }}
+                              animate={{ scale: 1, opacity: 1 }}
+                              transition={VESPER_BOUNCE_SPRING}
+                              className="inline-flex items-center gap-1.5"
+                            >
                               <Check
                                 className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]"
                                 aria-hidden="true"
                               />
                               <span>Copied</span>
-                            </>
+                            </motion.span>
                           ) : (
                             <>
                               <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                               <span>Copy</span>
                             </>
                           )}
-                        </button>
+                        </motion.button>
 
                         {isLastAssistant && !isStreaming && (
-                          <button
+                          <motion.button
                             type="button"
+                            whileHover={{ scale: 1.04 }}
+                            whileTap={{ scale: 0.92 }}
+                            transition={VESPER_BOUNCE_SPRING}
                             onClick={onRegenerateLast}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white transition-colors"
                           >
                             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>Regenerate</span>
-                          </button>
+                          </motion.button>
                         )}
                       </div>
                     )}
-                  </article>
+                  </motion.article>
                 );
               })}
               <div ref={feedEndRef} />
@@ -655,243 +764,304 @@ export function ChatView({
 
       {/* Floating Frosted Glass iOS Composer with edge-only bottom fade-out */}
       <div
-        className={`pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pt-3 ${
-          keyboardOpen
-            ? 'pb-2 sm:pb-5'
-            : 'pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:pb-5'
-        }`}
+        className={`pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pt-3 ${keyboardOpen
+          ? 'pb-2 sm:pb-5'
+          : 'pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:pb-5'
+          }`}
       >
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 bottom-0 vesper-bottom-scrim ${
-            keyboardOpen
-              ? 'h-6 sm:h-9'
-              : 'h-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:h-10'
-          }`}
+          className={`pointer-events-none absolute inset-x-0 bottom-0 vesper-bottom-scrim ${keyboardOpen
+            ? 'h-6 sm:h-9'
+            : 'h-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:h-10'
+            }`}
         />
-        <div
-          onClick={(e) => {
-            if ((e.target as HTMLElement).closest('button, a, input, textarea')) return;
-            textareaRef.current?.focus();
-          }}
-          className="relative z-10 pointer-events-auto max-w-3xl mx-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
-        >
-          {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
-          {isSignedIn && (usage.state === 'warning' || usage.state === 'limit') && (
-            <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl bg-amber-500/10 dark:bg-amber-400/10 text-xs text-amber-800 dark:text-amber-200 tabular-nums">
-              <span>
-                {usage.state === 'limit'
-                  ? `Monthly quota reached (${messagesUsed}/${messageQuota})`
-                  : `${messagesUsed}/${messageQuota} monthly messages used`}
-              </span>
-              <button
+        <div className="relative z-10 max-w-3xl mx-auto">
+          <AnimatePresence>
+            {showScrollDown && (
+              <motion.button
+                key="scroll-to-bottom-btn"
                 type="button"
-                onClick={onOpenBilling}
-                className="font-semibold text-[#6D28D9] dark:text-[#C4B5FD] hover:underline whitespace-nowrap"
-              >
-                Upgrade
-              </button>
-            </div>
-          )}
-          {authReady && !isSignedIn && (atQuotaLimit || messagesUsed >= 7) && (
-            <div
-              className={`flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl text-xs tabular-nums ${
-                atQuotaLimit
-                  ? 'bg-rose-500/10 dark:bg-rose-400/12 text-rose-700 dark:text-rose-200'
-                  : 'bg-amber-500/10 dark:bg-amber-400/10 text-amber-800 dark:text-amber-200'
-              }`}
-            >
-              <span>
-                {atQuotaLimit
-                  ? `Incognito Chat quota reached (${messagesUsed}/${messageQuota} in 24h) · Sign in for access`
-                  : `Incognito Chat: ${messagesUsed}/${messageQuota} messages used (24h)`}
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onRequireSignIn(
-                    'Incognito Chat quota reached (10/10 messages in 24h). Sign in with Google for 50 free messages/month + image uploads!',
-                  )
-                }
-                className="font-semibold text-[#6D28D9] dark:text-[#C4B5FD] hover:underline whitespace-nowrap"
-              >
-                Sign in
-              </button>
-            </div>
-          )}
-
-          {/* Top Composer Controls Row */}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {activeStory ? (
-                <button
-                  type="button"
-                  onClick={() => setStorySheetOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/15 dark:hover:bg-[#8B5CF6]/30 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Clapperboard className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="max-w-[120px] truncate">{activeStory.characterName}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setWrapSheetOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/15 dark:hover:bg-[#8B5CF6]/30 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <WrapIcon name="sparkles" variant="whiteBg" className="w-3.5 h-3.5" />
-                  <span className="max-w-[120px] truncate">Veloris</span>
-                  <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => setModeSheetOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.07] text-[#4A4361] dark:text-[#D5CEE8] hover:bg-black/[0.07] dark:hover:bg-white/[0.11] transition-colors whitespace-nowrap shrink-0"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>{getModeLabel(thread.mode)}</span>
-              </button>
-            </div>
-
-            {/* Native label spanning the gap so tapping anywhere between controls opens the mobile keyboard */}
-            <label
-              htmlFor="vesper-chat-input"
-              className="flex-1 min-h-[36px] cursor-text"
-              aria-hidden="true"
-            />
-
-            <div className="flex items-center gap-1 shrink-0">
-              {draft.trim().length > 4 && (
-                <button
-                  type="button"
-                  onClick={handleEnhanceDraft}
-                  disabled={enhancing || isStreaming}
-                  aria-label="Enhance prompt draft"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium text-[#6D28D9] dark:text-[#A78BFA] hover:bg-[#F3EFFD] dark:hover:bg-[#231D3A] disabled:opacity-50 transition-colors whitespace-nowrap"
-                >
-                  <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">
-                    {enhancing ? 'Refining…' : 'Refine'}
-                  </span>
-                </button>
-              )}
-
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-              <button
-                type="button"
+                initial={{ opacity: 0, y: 8, scale: 0.85 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 8, scale: 0.85 }}
+                whileHover={{ scale: 1.08 }}
+                whileTap={{ scale: 0.92 }}
+                transition={VESPER_BOUNCE_SPRING}
                 onClick={() => {
-                  if (!isSignedIn) {
-                    onRequireSignIn('Sign in with Google to attach images. Incognito Chat is text-only (10 messages / 24h).');
-                    return;
-                  }
-                  fileInputRef.current?.click();
+                  shouldAutoScrollRef.current = true;
+                  setShowScrollDown(false);
+                  scrollToBottom('smooth');
                 }}
-                aria-label={isSignedIn ? 'Attach image' : 'Sign in to attach image'}
-                title={isSignedIn ? 'Attach image' : 'Incognito Chat is text-only · Sign in to attach images'}
-                className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl transition-colors ${
-                  isSignedIn
-                    ? 'text-[#645E78] dark:text-[#9E97B5] hover:bg-[#F3EFFD] dark:hover:bg-[#231D3A] hover:text-[#6D28D9] dark:hover:text-[#A78BFA]'
-                    : 'text-[#645E78]/45 dark:text-[#9E97B5]/45 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
-                }`}
+                aria-label="Scroll to latest message"
+                className="pointer-events-auto absolute left-1/2 -translate-x-1/2 -top-12 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA] z-20"
               >
-                <ImagePlus className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
+                <ArrowDown className="w-4 h-4" aria-hidden="true" />
+              </motion.button>
+            )}
+          </AnimatePresence>
 
-          {enhanceError && (
-            <p className="px-2 text-xs text-rose-600 dark:text-rose-400">{enhanceError}</p>
-          )}
-
-          {attachment && (
-            <div className="px-1 flex items-center gap-2">
-              <div className="relative inline-flex items-center gap-2 p-1.5 pr-2.5 rounded-xl bg-[#F4F1FA] dark:bg-[#1D192B] border border-[#E5DFF3] dark:border-[#2C2642]">
-                <img
-                  src={attachment.previewUrl}
-                  alt={attachment.name}
-                  referrerPolicy="no-referrer"
-                  className="w-9 h-9 rounded-lg object-cover"
-                />
-                <span className="text-xs text-[#14111E] dark:text-[#F4F2FA] max-w-[160px] truncate">
-                  {attachment.name}
+          <div
+            onClick={(e) => {
+              if ((e.target as HTMLElement).closest('button, a, input, textarea')) return;
+              textareaRef.current?.focus();
+            }}
+            className="relative pointer-events-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
+          >
+            {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
+            {isSignedIn && (usage.state === 'warning' || usage.state === 'limit') && (
+              <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl bg-amber-500/10 dark:bg-amber-400/10 text-xs text-amber-800 dark:text-amber-200 tabular-nums">
+                <span>
+                  {usage.state === 'limit'
+                    ? `Monthly quota reached (${messagesUsed}/${messageQuota})`
+                    : `${messagesUsed}/${messageQuota} monthly messages used`}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setAttachment(undefined)}
-                  aria-label="Remove attached image"
-                  className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded-lg text-[#645E78] hover:text-[#14111E] dark:hover:text-white"
+                  onClick={onOpenBilling}
+                  className="font-semibold text-[#6D28D9] dark:text-[#C4B5FD] hover:underline whitespace-nowrap"
                 >
-                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  Upgrade
                 </button>
               </div>
-            </div>
-          )}
-
-          {/* Input + Send Button */}
-          <div className="flex items-end gap-2">
-            <label htmlFor="vesper-chat-input" className="flex-1 min-w-0">
-              <span className="sr-only">Message input</span>
-              <textarea
-                id="vesper-chat-input"
-                ref={textareaRef}
-                rows={1}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onFocus={() => {
-                  if (window.innerWidth < 768) setKeyboardOpen(true);
-                }}
-                onBlur={() => {
-                  const vv = window.visualViewport;
-                  const stillOpen =
-                    vv && window.innerWidth < 768
-                      ? maxViewportHeightRef.current - vv.height > 110
-                      : false;
-                  setKeyboardOpen(stillOpen);
-                }}
-                onKeyDown={handleKeyDown}
-                placeholder={
-                  atQuotaLimit
-                    ? isSignedIn
-                      ? 'Monthly limit reached — upgrade plan to continue…'
-                      : '24h guest limit reached — sign in with Google to continue…'
-                    : activeStory
-                      ? `Reply to ${activeStory.characterName}…`
-                      : 'Message Veloris…'
-                }
-                className="w-full resize-none bg-transparent px-2.5 py-2.5 text-[15px] leading-snug text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px]"
-              />
-            </label>
-
-            {isStreaming ? (
-              <button
-                type="button"
-                onClick={onStopStreaming}
-                aria-label="Stop generating"
-                className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl bg-[#14111E] dark:bg-[#F4F2FA] text-white dark:text-[#14111E] active:scale-95 transition-transform shrink-0"
-              >
-                <Square className="w-4 h-4 fill-current" aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={!draft.trim() && !attachment}
-                aria-label="Send message"
-                className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl active:scale-95 transition-all shrink-0 ${!draft.trim() && !attachment
-                  ? 'bg-[#E2DDF0] dark:bg-white/[0.08] text-[#8E87A3] dark:text-[#645E78]'
-                  : 'ios-plum-button text-white'
+            )}
+            {authReady && !isSignedIn && (atQuotaLimit || messagesUsed >= 7) && (
+              <div
+                className={`flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl text-xs tabular-nums ${atQuotaLimit
+                  ? 'bg-rose-500/10 dark:bg-rose-400/12 text-rose-700 dark:text-rose-200'
+                  : 'bg-amber-500/10 dark:bg-amber-400/10 text-amber-800 dark:text-amber-200'
                   }`}
               >
-                <ArrowUp className="w-5 h-5" aria-hidden="true" />
-              </button>
+                <span>
+                  {atQuotaLimit
+                    ? `Incognito Chat quota reached (${messagesUsed}/${messageQuota} in 24h) · Sign in for access`
+                    : `Incognito Chat: ${messagesUsed}/${messageQuota} messages used (24h)`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onRequireSignIn(
+                      'Incognito Chat quota reached (10/10 messages in 24h). Sign in with Google for 50 free messages/month + image uploads!',
+                    )
+                  }
+                  className="font-semibold text-[#6D28D9] dark:text-[#C4B5FD] hover:underline whitespace-nowrap"
+                >
+                  Sign in
+                </button>
+              </div>
             )}
+
+            {/* Top Composer Controls Row */}
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                {activeStory ? (
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={VESPER_BOUNCE_SPRING}
+                    onClick={() => setStorySheetOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border text-[#5B21B6] dark:text-[#DDD6FE] whitespace-nowrap shrink-0"
+                  >
+                    <Clapperboard className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span className="max-w-[120px] truncate">{activeStory.characterName}</span>
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.03 }}
+                    whileTap={{ scale: 0.94 }}
+                    transition={VESPER_BOUNCE_SPRING}
+                    onClick={() => setWrapSheetOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border text-[#5B21B6] dark:text-[#DDD6FE] whitespace-nowrap shrink-0"
+                  >
+                    <WrapIcon name="sparkles" variant="whiteBg" className="w-3.5 h-3.5" />
+                    <span className="max-w-[120px] truncate">Veloris</span>
+                    <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+                  </motion.button>
+                )}
+
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.94 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={() => setModeSheetOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border text-[#4A4361] dark:text-[#D5CEE8] whitespace-nowrap shrink-0"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{getModeLabel(thread.mode)}</span>
+                </motion.button>
+              </div>
+
+              {/* Native label spanning the gap so tapping anywhere between controls opens the mobile keyboard */}
+              <label
+                htmlFor="vesper-chat-input"
+                className="flex-1 min-h-[36px] cursor-text"
+                aria-hidden="true"
+              />
+
+              <div className="flex items-center gap-1 shrink-0">
+                <AnimatePresence>
+                  {draft.trim().length > 4 && (
+                    <motion.button
+                      key="enhance-draft-btn"
+                      type="button"
+                      initial={{ opacity: 0, scale: 0.85, x: 6 }}
+                      animate={{ opacity: 1, scale: 1, x: 0 }}
+                      exit={{ opacity: 0, scale: 0.85, x: 6 }}
+                      whileHover={{ scale: 1.04 }}
+                      whileTap={{ scale: 0.93 }}
+                      transition={VESPER_BOUNCE_SPRING}
+                      onClick={handleEnhanceDraft}
+                      disabled={enhancing || isStreaming}
+                      aria-label="Enhance prompt draft"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium text-[#6D28D9] dark:text-[#A78BFA] hover:bg-[#F3EFFD] dark:hover:bg-[#231D3A] disabled:opacity-50 transition-colors whitespace-nowrap"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden sm:inline">
+                        {enhancing ? 'Refining…' : 'Refine'}
+                      </span>
+                    </motion.button>
+                  )}
+                </AnimatePresence>
+
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.06 }}
+                  whileTap={{ scale: 0.92 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={() => {
+                    if (!isSignedIn) {
+                      onRequireSignIn('Sign in with Google to attach images. Incognito Chat is text-only (10 messages / 24h).');
+                      return;
+                    }
+                    fileInputRef.current?.click();
+                  }}
+                  aria-label={isSignedIn ? 'Attach image' : 'Sign in to attach image'}
+                  title={isSignedIn ? 'Attach image' : 'Incognito Chat is text-only · Sign in to attach images'}
+                  className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl transition-colors ${isSignedIn
+                    ? 'text-[#645E78] dark:text-[#9E97B5] hover:bg-[#F3EFFD] dark:hover:bg-[#231D3A] hover:text-[#6D28D9] dark:hover:text-[#A78BFA]'
+                    : 'text-[#645E78]/45 dark:text-[#9E97B5]/45 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                    }`}
+                >
+                  <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+              </div>
+            </div>
+
+            {enhanceError && (
+              <p className="px-2 text-xs text-rose-600 dark:text-rose-400">{enhanceError}</p>
+            )}
+
+            <AnimatePresence>
+              {attachment && (
+                <motion.div
+                  key="attachment-preview"
+                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.92 }}
+                  transition={VESPER_SPRING}
+                  className="px-1 flex items-center gap-2"
+                >
+                  <div className="relative inline-flex items-center gap-2 p-1.5 pr-2.5 rounded-xl bg-[#F4F1FA] dark:bg-[#1D192B] border border-[#E5DFF3] dark:border-[#2C2642]">
+                    <img
+                      src={attachment.previewUrl}
+                      alt={attachment.name}
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-lg object-cover"
+                    />
+                    <span className="text-xs text-[#14111E] dark:text-[#F4F2FA] max-w-[160px] truncate">
+                      {attachment.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAttachment(undefined)}
+                      aria-label="Remove attached image"
+                      className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded-lg text-[#645E78] hover:text-[#14111E] dark:hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            {/* Input + Send Button */}
+            <div className="flex items-end gap-2">
+              <label htmlFor="vesper-chat-input" className="flex-1 min-w-0">
+                <span className="sr-only">Message input</span>
+                <textarea
+                  id="vesper-chat-input"
+                  ref={textareaRef}
+                  rows={1}
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onFocus={() => {
+                    if (window.innerWidth < 768) setKeyboardOpen(true);
+                  }}
+                  onBlur={() => {
+                    const vv = window.visualViewport;
+                    const stillOpen =
+                      vv && window.innerWidth < 768
+                        ? maxViewportHeightRef.current - vv.height > 110
+                        : false;
+                    setKeyboardOpen(stillOpen);
+                  }}
+                  onKeyDown={handleKeyDown}
+                  placeholder={
+                    atQuotaLimit
+                      ? isSignedIn
+                        ? 'Monthly limit reached — upgrade plan to continue…'
+                        : '24h guest limit reached — sign in with Google to continue…'
+                      : activeStory
+                        ? `Reply to ${activeStory.characterName}…`
+                        : 'Message Veloris…'
+                  }
+                  className="w-full resize-none bg-transparent px-2.5 py-2.5 text-[15px] leading-snug text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px]"
+                />
+              </label>
+
+              {isStreaming ? (
+                <motion.button
+                  key="stop-btn"
+                  type="button"
+                  whileHover={{ scale: 1.05 }}
+                  whileTap={{ scale: 0.9 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={onStopStreaming}
+                  aria-label="Stop generating"
+                  className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl bg-[#14111E] dark:bg-[#F4F2FA] text-white dark:text-[#14111E] shrink-0"
+                >
+                  <Square className="w-4 h-4 fill-current" aria-hidden="true" />
+                </motion.button>
+              ) : (
+                <motion.button
+                  key="send-btn"
+                  type="button"
+                  whileHover={draft.trim() || attachment ? { scale: 1.06 } : undefined}
+                  whileTap={draft.trim() || attachment ? { scale: 0.9 } : undefined}
+                  animate={{ scale: draft.trim() || attachment ? 1 : 0.96 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={handleSubmit}
+                  disabled={!draft.trim() && !attachment}
+                  aria-label="Send message"
+                  className={`min-h-[44px] min-w-[44px] flex items-center justify-center rounded-2xl shrink-0 ${!draft.trim() && !attachment
+                    ? 'bg-[#E2DDF0] dark:bg-white/[0.08] text-[#8E87A3] dark:text-[#645E78]'
+                    : 'ios-plum-button text-white shadow-[0_6px_18px_rgba(109,40,217,0.28)]'
+                    }`}
+                >
+                  <ArrowUp className="w-5 h-5" aria-hidden="true" />
+                </motion.button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -915,23 +1085,20 @@ export function ChatView({
                 }}
                 role={isComingSoon ? undefined : 'button'}
                 tabIndex={isComingSoon ? -1 : 0}
-                className={`relative flex items-center gap-3.5 p-4 rounded-2xl border overflow-hidden transition-colors ${
-                  selected
-                    ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50 cursor-pointer'
-                    : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] select-none'
-                }`}
+                className={`relative flex items-center gap-3.5 p-4 rounded-2xl border overflow-hidden transition-colors ${selected
+                  ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50 cursor-pointer'
+                  : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] select-none'
+                  }`}
               >
                 <div
-                  className={`flex items-center gap-3.5 flex-1 min-w-0 ${
-                    isComingSoon ? 'blur-[2.5px] opacity-55 pointer-events-none' : ''
-                  }`}
+                  className={`flex items-center gap-3.5 flex-1 min-w-0 ${isComingSoon ? 'blur-[2.5px] opacity-55 pointer-events-none' : ''
+                    }`}
                 >
                   <span
-                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                      selected
-                        ? 'ios-plum-button text-white'
-                        : 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#C4B5FD]'
-                    }`}
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${selected
+                      ? 'ios-plum-button text-white'
+                      : 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#C4B5FD]'
+                      }`}
                   >
                     {isComingSoon ? (
                       model.id === 'model-horizon' ? (

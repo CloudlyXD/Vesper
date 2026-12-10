@@ -7,6 +7,8 @@ create table if not exists public.vesper_accounts (
   email text not null default '',
   display_name text not null default 'Vesper User',
   total_messages integer not null default 0,
+  settings_json jsonb not null default '{}'::jsonb,
+  personalization_json jsonb not null default '{}'::jsonb,
   first_seen_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
 );
@@ -84,6 +86,32 @@ create table if not exists public.vesper_guest_hits (
 create index if not exists idx_vesper_guest_hits_bucket_time
   on public.vesper_guest_hits(bucket_key, created_at desc);
 
+-- 7. Custom Roleplay Characters (per-user Roleplay Studio creations)
+create table if not exists public.vesper_custom_characters (
+  id text primary key,
+  uid text not null references public.vesper_accounts(uid) on delete cascade,
+  title text not null,
+  character_name text not null,
+  genre text not null default 'Romance',
+  tagline text not null default '',
+  premise text not null default '',
+  opening_scene text not null default '',
+  persona_prompt text not null default '',
+  user_role text not null default '',
+  tropes jsonb not null default '[]'::jsonb,
+  gradient text not null default 'from-[#4C1D95] via-[#6D28D9] to-[#1E1035]',
+  accent_hex text not null default '#A78BFA',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_vesper_custom_characters_uid_created
+  on public.vesper_custom_characters(uid, created_at desc);
+
+-- Safe idempotent column additions for existing deployments
+alter table public.vesper_accounts
+  add column if not exists settings_json jsonb not null default '{}'::jsonb,
+  add column if not exists personalization_json jsonb not null default '{}'::jsonb;
+
 -- Lock down all tables from public anon access (only server service_role key can read/write)
 alter table public.vesper_accounts enable row level security;
 alter table public.vesper_threads enable row level security;
@@ -91,3 +119,4 @@ alter table public.vesper_messages enable row level security;
 alter table public.vesper_incognito_logs enable row level security;
 alter table public.vesper_user_actions enable row level security;
 alter table public.vesper_guest_hits enable row level security;
+alter table public.vesper_custom_characters enable row level security;

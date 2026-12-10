@@ -1,5 +1,7 @@
 import { useState } from 'react';
+import { motion } from 'motion/react';
 import { ChevronRight, CreditCard, Download, LogOut, RotateCcw } from 'lucide-react';
+import { VESPER_BOUNCE_SPRING, scrollReveal } from '../utils/motion';
 import type {
   AppSettings,
   ChatThread,
@@ -50,21 +52,23 @@ function IosToggleRow({
           {description}
         </p>
       </div>
-      <button
+      <motion.button
         type="button"
         role="switch"
         aria-checked={checked}
         aria-label={label}
+        whileTap={{ scale: 0.94 }}
         onClick={() => onChange(!checked)}
-        className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6D28D9] ${checked ? 'bg-[#6D28D9]' : 'bg-[#D7D2E6] dark:bg-[#2F2947]'
+        className={`relative inline-flex h-7 w-12 shrink-0 cursor-pointer rounded-full p-0.5 transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#6D28D9] ${checked ? 'justify-end bg-[#6D28D9]' : 'justify-start bg-[#D7D2E6] dark:bg-[#2F2947]'
           }`}
       >
-        <span
+        <motion.span
+          layout
+          transition={VESPER_BOUNCE_SPRING}
           aria-hidden="true"
-          className={`pointer-events-none inline-block h-6 w-6 rounded-full bg-white shadow-sm transition-transform duration-200 ${checked ? 'translate-x-5' : 'translate-x-0'
-            }`}
+          className="pointer-events-none inline-block h-6 w-6 rounded-full bg-white shadow-sm"
         />
-      </button>
+      </motion.button>
     </div>
   );
 }
@@ -101,7 +105,7 @@ export function SettingsView({
   };
 
   return (
-    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[88px] md:py-7 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
+    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[88px] md:pt-20 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
       <div className="max-w-2xl mx-auto space-y-7">
         <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">
@@ -113,7 +117,7 @@ export function SettingsView({
         </div>
 
         {/* Account & Subscription */}
-        <section className="space-y-2.5">
+        <motion.section {...scrollReveal} className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
             Account &amp; Plan
           </h2>
@@ -221,34 +225,51 @@ export function SettingsView({
               </>
             )}
           </div>
-        </section>
+        </motion.section>
 
         {/* Personalization */}
-        <section className="space-y-2.5">
+        <motion.section {...scrollReveal} className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
             Personalization
           </h2>
-          <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+          <div className="rounded-[24px] ios-glass-card overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
             <div className="px-4 py-3.5 space-y-2">
-              <label
-                htmlFor="settings-nickname"
-                className="block text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]"
-              >
-                What should Vesper call you?
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="settings-nickname"
+                  className="block text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]"
+                >
+                  What should Vesper call you?
+                </label>
+                <span className="text-[11px] font-medium text-[#645E78] dark:text-[#9E97B5] tabular-nums">
+                  {personalization.nickname.trim().length}/20
+                </span>
+              </div>
               <input
                 id="settings-nickname"
                 type="text"
-                maxLength={40}
+                maxLength={20}
                 value={personalization.nickname}
-                onChange={(e) => onUpdatePersonalization({ nickname: e.target.value })}
+                onChange={(e) => {
+                  const normalized = e.target.value
+                    .replace(/^\s+/, '')
+                    .replace(/\s{2,}/g, ' ')
+                    .slice(0, 20);
+                  onUpdatePersonalization({ nickname: normalized });
+                }}
+                onBlur={() => {
+                  const trimmed = personalization.nickname.trim();
+                  if (trimmed !== personalization.nickname) {
+                    onUpdatePersonalization({ nickname: trimmed });
+                  }
+                }}
                 placeholder="Your first name or nickname (optional)"
                 className="w-full h-10 px-3.5 rounded-xl text-sm bg-white/65 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:border-[#6D28D9] focus:outline-none transition-colors"
               />
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5">
-              <div>
+            <div className="py-3.5 space-y-3 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:px-4">
+              <div className="px-4 sm:px-0">
                 <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
                   Conversation Style
                 </p>
@@ -256,20 +277,22 @@ export function SettingsView({
                   How Veloris sounds in everyday chats
                 </p>
               </div>
-              <div className="overflow-x-auto -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                <IosSegmentedControl<ChatVibe>
-                  options={[
-                    { value: 'natural', label: 'Natural' },
-                    { value: 'concise', label: 'Concise' },
-                    { value: 'playful', label: 'Playful' },
-                    { value: 'thoughtful', label: 'Thoughtful' },
-                  ]}
-                  value={personalization.chatVibe}
-                  onChange={(chatVibe) => onUpdatePersonalization({ chatVibe })}
-                  layoutId="settings-chat-vibe"
-                  ariaLabel="Conversation style"
-                  size="sm"
-                />
+              <div className="overflow-x-auto vesper-scroll px-2 pb-1 sm:px-0">
+                <div className="w-max mx-auto sm:mx-0">
+                  <IosSegmentedControl<ChatVibe>
+                    options={[
+                      { value: 'natural', label: 'Natural' },
+                      { value: 'concise', label: 'Concise' },
+                      { value: 'playful', label: 'Playful' },
+                      { value: 'thoughtful', label: 'Thoughtful' },
+                    ]}
+                    value={personalization.chatVibe}
+                    onChange={(chatVibe) => onUpdatePersonalization({ chatVibe })}
+                    layoutId="settings-chat-vibe"
+                    ariaLabel="Conversation style"
+                    size="sm"
+                  />
+                </div>
               </div>
             </div>
 
@@ -280,14 +303,14 @@ export function SettingsView({
               onChange={(rpRichNarration) => onUpdatePersonalization({ rpRichNarration })}
             />
           </div>
-        </section>
+        </motion.section>
 
         {/* Appearance & Preferences */}
-        <section className="space-y-2.5">
+        <motion.section {...scrollReveal} className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
             Appearance &amp; Preferences
           </h2>
-          <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+          <div className="rounded-[24px] ios-glass-card overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
               <div>
                 <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
@@ -333,14 +356,14 @@ export function SettingsView({
               />
             </div>
           </div>
-        </section>
+        </motion.section>
 
         {/* Interaction Switches */}
-        <section className="space-y-2.5">
+        <motion.section {...scrollReveal} className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
             Chat Experience
           </h2>
-          <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+          <div className="rounded-[24px] ios-glass-card overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
             <IosToggleRow
               label="Live Typing"
               description="Show replies smoothly word by word as they arrive"
@@ -360,10 +383,10 @@ export function SettingsView({
               onChange={(compactDensity) => onUpdateSettings({ compactDensity })}
             />
           </div>
-        </section>
+        </motion.section>
 
         {/* Data Management */}
-        <section className="space-y-2.5">
+        <motion.section {...scrollReveal} className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
             Your Data &amp; Privacy
           </h2>
@@ -400,7 +423,7 @@ export function SettingsView({
               <RotateCcw className="w-4 h-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
             </button>
           </div>
-        </section>
+        </motion.section>
       </div>
 
       <IosBottomSheet

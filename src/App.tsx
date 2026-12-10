@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { VESPER_BOUNCE_SPRING, VESPER_EASE, VESPER_SPRING } from './utils/motion';
 import {
   ArrowLeft,
   Clapperboard,
@@ -335,7 +337,10 @@ export default function App() {
               }));
               setThreads((prev) => {
                 const byId = new Map<string, ChatThread>();
-                for (const st of serverThreads) byId.set(st.id, st);
+                for (const st of serverThreads) {
+                  syncedThreadIdsRef.current.add(st.id);
+                  byId.set(st.id, st);
+                }
                 for (const pt of prev) {
                   if ((pt.messages.length > 0 || pt.id === activeThreadIdRef.current) && !byId.has(pt.id)) {
                     byId.set(pt.id, pt);
@@ -348,6 +353,43 @@ export default function App() {
               // Ignore transient server fetch error
             });
 
+          void fetch('/api/preferences', {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'X-Guest-Fingerprint': getBrowserFingerprint(),
+            },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { settings?: Partial<AppSettings>; personalization?: Partial<PersonalizationPrefs> } | null) => {
+              if (cancelled || !data) return;
+              if (data.settings && Object.keys(data.settings).length > 0) {
+                setSettings((prev) => ({ ...prev, ...data.settings }));
+              }
+              if (data.personalization && Object.keys(data.personalization).length > 0) {
+                setPersonalization((prev) => ({ ...prev, ...data.personalization }));
+              }
+            })
+            .catch(() => {
+              // Ignore transient preferences fetch error
+            });
+
+          void fetch('/api/characters', {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'X-Guest-Fingerprint': getBrowserFingerprint(),
+            },
+          })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data: { characters?: RoleplayStory[] } | null) => {
+              if (cancelled || !Array.isArray(data?.characters)) return;
+              if (data.characters.length > 0) {
+                setCustomCharacters(data.characters);
+              }
+            })
+            .catch(() => {
+              // Ignore transient characters fetch error
+            });
+
           void fetch('/api/audit', {
             method: 'POST',
             headers: {
@@ -356,7 +398,7 @@ export default function App() {
               'X-Guest-Fingerprint': getBrowserFingerprint(),
             },
             body: JSON.stringify({ action: 'SIGN_IN', detail: user.email || user.uid }),
-          }).catch(() => {});
+          }).catch(() => { });
         }
 
         const account = await ensureUserAccount(user);
@@ -396,6 +438,7 @@ export default function App() {
                   if (existing && existing.messagesLoaded && existing.messages.length > 0) {
                     return {
                       ...ct,
+                      pinned: existing.pinned,
                       messages: existing.messages,
                       messagesLoaded: true,
                     };
@@ -574,16 +617,34 @@ export default function App() {
   };
 
   const handleTogglePinThread = (threadId: string) => {
-    let updated: ChatThread | undefined;
+    const target = threads.find((t) => t.id === threadId);
+    if (!target) return;
+    const updated: ChatThread = { ...target, pinned: !target.pinned };
     setThreads((prev) =>
-      prev.map((t) => {
-        if (t.id !== threadId) return t;
-        updated = { ...t, pinned: !t.pinned };
-        return updated;
-      }),
+      prev.map((t) => (t.id === threadId ? { ...t, pinned: updated.pinned } : t)),
     );
-    if (user && updated && syncedThreadIdsRef.current.has(threadId)) {
-      void updateCloudThreadMeta(user.uid, updated);
+    if (user) {
+      const nextPinned = Boolean(updated.pinned);
+      if (syncedThreadIdsRef.current.has(threadId)) {
+        void updateCloudThreadMeta(user.uid, updated);
+      }
+      void getIdToken().then((token) => {
+        if (!token) return;
+        void fetch(`/api/threads/${encodeURIComponent(threadId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-Guest-Fingerprint': getBrowserFingerprint(),
+          },
+          body: JSON.stringify({
+            pinned: nextPinned,
+            title: updated.title,
+            wrapId: updated.wrapId,
+            mode: updated.mode,
+          }),
+        }).catch(() => { });
+      });
     }
   };
 
@@ -601,7 +662,7 @@ export default function App() {
             Authorization: `Bearer ${token}`,
             'X-Guest-Fingerprint': getBrowserFingerprint(),
           },
-        }).catch(() => {});
+        }).catch(() => { });
       });
     }
 
@@ -646,16 +707,26 @@ export default function App() {
       setActiveTab('billing');
       return;
     }
-    let updated: ChatThread | undefined;
+    const updated: ChatThread = { ...target, mode };
     setThreads((prev) =>
-      prev.map((t) => {
-        if (t.id !== target.id) return t;
-        updated = { ...t, mode };
-        return updated;
-      }),
+      prev.map((t) => (t.id === target.id ? { ...t, mode } : t)),
     );
-    if (user && updated && syncedThreadIdsRef.current.has(target.id)) {
-      void updateCloudThreadMeta(user.uid, updated);
+    if (user) {
+      if (syncedThreadIdsRef.current.has(target.id)) {
+        void updateCloudThreadMeta(user.uid, updated);
+      }
+      void getIdToken().then((token) => {
+        if (!token) return;
+        void fetch(`/api/threads/${encodeURIComponent(target.id)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-Guest-Fingerprint': getBrowserFingerprint(),
+          },
+          body: JSON.stringify({ mode }),
+        }).catch(() => { });
+      });
     }
   };
 
@@ -1158,14 +1229,57 @@ export default function App() {
       return;
     }
     setCustomCharacters((prev) => [character, ...prev]);
+    if (user) {
+      void getIdToken().then((token) => {
+        if (!token) return;
+        void fetch('/api/characters', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-Guest-Fingerprint': getBrowserFingerprint(),
+          },
+          body: JSON.stringify(character),
+        }).catch(() => { });
+      });
+    }
   };
 
   const handleDeleteCharacter = (characterId: string) => {
     setCustomCharacters((prev) => prev.filter((c) => c.id !== characterId));
+    if (user) {
+      void getIdToken().then((token) => {
+        if (!token) return;
+        void fetch(`/api/characters/${encodeURIComponent(characterId)}`, {
+          method: 'DELETE',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'X-Guest-Fingerprint': getBrowserFingerprint(),
+          },
+        }).catch(() => { });
+      });
+    }
   };
 
   const handleUpdatePersonalization = (partial: Partial<PersonalizationPrefs>) => {
-    setPersonalization((prev) => ({ ...prev, ...partial }));
+    setPersonalization((prev) => {
+      const next = { ...prev, ...partial };
+      if (user) {
+        void getIdToken().then((token) => {
+          if (!token) return;
+          void fetch('/api/preferences', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              'X-Guest-Fingerprint': getBrowserFingerprint(),
+            },
+            body: JSON.stringify({ personalization: next }),
+          }).catch(() => { });
+        });
+      }
+      return next;
+    });
   };
 
   const handleUpdateSettings = (partial: Partial<AppSettings>) => {
@@ -1173,6 +1287,18 @@ export default function App() {
       const next = { ...prev, ...partial };
       if (user) {
         void updateCloudSettings(user.uid, next);
+        void getIdToken().then((token) => {
+          if (!token) return;
+          void fetch('/api/preferences', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+              'X-Guest-Fingerprint': getBrowserFingerprint(),
+            },
+            body: JSON.stringify({ settings: next }),
+          }).catch(() => { });
+        });
       }
       return next;
     });
@@ -1244,132 +1370,127 @@ export default function App() {
     { id: 'settings', label: 'Settings', icon: SettingsIcon },
   ];
   const activeTabLabel = navItems.find((n) => n.id === activeTab)?.label ?? 'Chat';
+  const isOnEmptyNewChat =
+    activeTab === 'chat' &&
+    Boolean(activeThread) &&
+    activeThread!.messages.length === 0 &&
+    (activeThread!.messageCount ?? 0) === 0;
 
   return (
-    <div
-      style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
-      className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden"
-    >
-      {/* Subtle Apple-grade Atmospheric Light Field for Frosted Glass Refraction */}
-      <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
-        <div className="absolute -top-[18%] -left-[8%] w-[55vw] h-[55vw] max-w-[680px] max-h-[680px] rounded-full bg-[#DDD6FE]/55 dark:bg-[#4C1D95]/22 blur-[110px]" />
-        <div className="absolute top-[28%] -right-[12%] w-[48vw] h-[48vw] max-w-[600px] max-h-[600px] rounded-full bg-[#E9D5FF]/45 dark:bg-[#5B21B6]/18 blur-[120px]" />
-        <div className="absolute -bottom-[20%] left-[25%] w-[45vw] h-[45vw] max-w-[540px] max-h-[540px] rounded-full bg-[#E0E7FF]/45 dark:bg-[#312E81]/18 blur-[110px]" />
-      </div>
-
-      {/* Mobile Top Edge Fade-Out Scrim (covers gap above floating glass header without muting glass) */}
+    <MotionConfig reducedMotion="user">
       <div
-        aria-hidden="true"
-        className="md:hidden pointer-events-none fixed top-0 inset-x-0 h-7 vesper-top-scrim z-20"
-      />
-
-      {/* Floating Glass Header on mobile, classic docked header on PC */}
-      <header className="absolute md:relative top-2.5 md:top-auto inset-x-3 md:inset-x-auto shrink-0 h-12 md:h-14 flex items-center justify-between gap-4 md:gap-8 px-4 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] md:shadow-none z-30">
-        {/* Zone 1: Brand Title + Drawer Trigger */}
-        <div className="flex items-center gap-2 min-w-0">
-          {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') && (
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-                  if (activeTab !== 'chat') {
-                    setActiveTab('chat');
-                    setDesktopSidebarOpen(true);
-                  } else {
-                    setDesktopSidebarOpen((prev) => !prev);
-                  }
-                } else {
-                  setMobileDrawerOpen(true);
-                }
-              }}
-              aria-label="Toggle navigation and conversations drawer"
-              title="Toggle sidebar"
-              className={`min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0 ${
-                activeTab === 'chat' ? '' : 'lg:hidden'
-              }`}
-            >
-              <SidebarSlideIcon className="w-5 h-5" />
-            </button>
-          )}
-          <div className="flex items-baseline gap-1.5 min-w-0">
-            <button
-              type="button"
-              onClick={() => setActiveTab('chat')}
-              className="text-lg leading-none font-display font-bold tracking-tight text-[#14111E] dark:text-[#F4F2FA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
-            >
-              Vesper
-            </button>
-            {activeTab !== 'chat' && (
-              <span className="md:hidden inline-flex items-baseline gap-1.5 text-[13px] leading-none font-medium text-[#645E78] dark:text-[#9E97B5] truncate">
-                <span aria-hidden="true" className="opacity-45">/</span>
-                <span className="text-[#5B21B6] dark:text-[#C4B5FD] truncate">{activeTabLabel}</span>
-              </span>
-            )}
-          </div>
+        style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
+        className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden"
+      >
+        {/* Subtle Apple-grade Atmospheric Light Field for Frosted Glass Refraction */}
+        <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+          <div className="absolute -top-[18%] -left-[8%] w-[55vw] h-[55vw] max-w-[680px] max-h-[680px] rounded-full bg-[#DDD6FE]/55 dark:bg-[#4C1D95]/22 blur-[110px]" />
+          <div className="absolute top-[28%] -right-[12%] w-[48vw] h-[48vw] max-w-[600px] max-h-[600px] rounded-full bg-[#E9D5FF]/45 dark:bg-[#5B21B6]/18 blur-[120px]" />
+          <div className="absolute -bottom-[20%] left-[25%] w-[45vw] h-[45vw] max-w-[540px] max-h-[540px] rounded-full bg-[#E0E7FF]/45 dark:bg-[#312E81]/18 blur-[110px]" />
         </div>
 
-        {/* Zone 2: Desktop Single-Line Navigation Links */}
-        <nav
-          aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-7 text-sm font-medium"
-        >
-          {navItems.map((item) => {
-            const active = activeTab === item.id;
-            return (
+        {/* Mobile Top Edge Fade-Out Scrim (covers gap above floating glass header without muting glass) */}
+        <div
+          aria-hidden="true"
+          className="md:hidden pointer-events-none fixed top-0 inset-x-0 h-7 vesper-top-scrim z-20"
+        />
+
+        {/* Floating Glass Header on mobile, full-width frosted Glass Header on PC */}
+        <header className="absolute top-2.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] z-30">
+          {/* Zone 1: Brand Title + Drawer Trigger */}
+          <div className="flex items-center gap-2 min-w-0">
+            {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') && (
               <button
-                key={item.id}
                 type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`relative inline-flex items-center gap-1.5 py-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#6D28D9] ${active
-                  ? 'text-[#6D28D9] dark:text-[#C4B5FD]'
-                  : 'text-[#5E5773] dark:text-[#A39CB9] hover:text-[#14111E] dark:hover:text-[#F4F2FA]'
+                onClick={() => {
+                  if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                    if (activeTab !== 'chat') {
+                      setActiveTab('chat');
+                      setDesktopSidebarOpen(true);
+                    } else {
+                      setMobileDrawerOpen(true);
+                    }
+                  } else {
+                    setMobileDrawerOpen(true);
+                  }
+                }}
+                aria-label="Toggle navigation and conversations drawer"
+                title="Toggle sidebar"
+                className={`min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0 ${activeTab === 'chat' ? '' : 'lg:hidden'
                   }`}
               >
-                <span>{item.label}</span>
-                {item.id === 'roleplay' && (
-                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider leading-none bg-amber-500/14 text-amber-800 border border-amber-600/25 dark:bg-amber-400/16 dark:text-amber-300 dark:border-amber-400/30">
-                    Beta
-                  </span>
-                )}
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute inset-x-0 -bottom-px h-0.5 rounded-full bg-[#6D28D9] dark:bg-[#A78BFA]"
-                  />
-                )}
+                <SidebarSlideIcon className="w-5 h-5" />
               </button>
-            );
-          })}
-        </nav>
+            )}
+            <div className="flex items-baseline gap-1.5 min-w-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('chat')}
+                className="text-lg leading-none font-display font-bold tracking-tight text-[#14111E] dark:text-[#F4F2FA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
+              >
+                Vesper
+              </button>
+              {activeTab !== 'chat' && (
+                <span className="inline-flex items-baseline gap-1 text-[13px] leading-none font-medium text-[#645E78] dark:text-[#9E97B5] whitespace-nowrap shrink-0">
+                  <span aria-hidden="true" className="opacity-45">/</span>
+                  <span className="text-[#5B21B6] dark:text-[#C4B5FD]">{activeTabLabel}</span>
+                </span>
+              )}
+            </div>
+          </div>
 
-        {/* Zone 3: Single Primary Action */}
-        <div className="shrink-0">
-          {activeTab === 'settings' ||
-          activeTab === 'billing' ||
-          (HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') ? (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveRpThreadId(null);
-                handleNewThread();
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] transition-transform whitespace-nowrap shrink-0 active:scale-[0.97]"
-            >
-              <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-              <span>Back to Chat</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleNewThread()}
-              className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium ios-plum-button text-white transition-all whitespace-nowrap shrink-0 active:scale-[0.97]"
-            >
-              <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-              <span>New Chat</span>
-            </button>
-          )}
-        </div>
-      </header>
+          {/* Zone 2: Spacer (PC navigation lives in Sidebar & Settings) */}
+          <div className="hidden md:block md:flex-1" aria-hidden="true" />
+
+          {/* Zone 3: Single Primary Action */}
+          <div className="shrink-0">
+            {activeTab === 'billing' ? (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                transition={VESPER_BOUNCE_SPRING}
+                onClick={() => setActiveTab('settings')}
+                className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                <span>Back to Settings</span>
+              </motion.button>
+            ) : activeTab === 'settings' ||
+              (HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') ? (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                transition={VESPER_BOUNCE_SPRING}
+                onClick={() => {
+                  setActiveRpThreadId(null);
+                  handleNewThread();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                <span>Back to Chat</span>
+              </motion.button>
+            ) : (
+              <motion.button
+                type="button"
+                disabled={isOnEmptyNewChat}
+                whileHover={isOnEmptyNewChat ? undefined : { scale: 1.03 }}
+                whileTap={isOnEmptyNewChat ? undefined : { scale: 0.94 }}
+                transition={VESPER_BOUNCE_SPRING}
+                onClick={() => handleNewThread()}
+                className={`inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${isOnEmptyNewChat
+                  ? 'bg-black/[0.05] dark:bg-white/[0.07] text-[#8E87A3] dark:text-[#645E78] cursor-default opacity-75'
+                  : 'ios-plum-button text-white'
+                  }`}
+              >
+                <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                <span>New Chat</span>
+              </motion.button>
+            )}
+          </div>
+        </header>
 
       {/* Main Workspace */}
       <main className="relative flex-1 min-h-0 flex overflow-hidden">
@@ -1413,115 +1534,145 @@ export default function App() {
           />
         )}
 
-        {activeTab === 'chat' && activeThread && (
-          <div className="flex-1 min-w-0 h-full">
-            <ChatView
-              thread={activeThread}
-              activeWrap={activeWrap}
-              activeStory={null}
-              nickname={personalization.nickname}
-              settings={settings}
-              isStreaming={isStreaming}
-              loadingMessages={loadingMessages}
-              planId={activePlanId}
-              messagesUsed={user ? messagesUsed : guestQuota.used}
-              messageQuota={user ? messageQuota : guestQuota.limit}
-              isSignedIn={Boolean(user)}
-              authReady={authReady}
-              getIdToken={getIdToken}
-              onRequireSignIn={openSignInPrompt}
-              onOpenBilling={() => setActiveTab('billing')}
-              onOpenRoleplay={() => {
-                setActiveRpThreadId(null);
-                setActiveTab('roleplay');
-              }}
-              onSendMessage={handleSendMessage}
-              onStopStreaming={handleStopStreaming}
-              onRegenerateLast={handleRegenerateLast}
-              onChangeMode={handleChangeThreadMode}
-            />
-          </div>
-        )}
+        <AnimatePresence mode="wait" initial={false}>
+          {activeTab === 'chat' && activeThread && (
+            <motion.div
+              key="tab-chat"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: VESPER_EASE }}
+              className="flex-1 min-w-0 h-full"
+            >
+              <ChatView
+                thread={activeThread}
+                activeWrap={activeWrap}
+                activeStory={null}
+                nickname={personalization.nickname}
+                settings={settings}
+                isStreaming={isStreaming}
+                loadingMessages={loadingMessages}
+                planId={activePlanId}
+                messagesUsed={user ? messagesUsed : guestQuota.used}
+                messageQuota={user ? messageQuota : guestQuota.limit}
+                isSignedIn={Boolean(user)}
+                authReady={authReady}
+                getIdToken={getIdToken}
+                onRequireSignIn={openSignInPrompt}
+                onOpenBilling={() => setActiveTab('billing')}
+                onOpenRoleplay={() => {
+                  setActiveRpThreadId(null);
+                  setActiveTab('roleplay');
+                }}
+                onSendMessage={handleSendMessage}
+                onStopStreaming={handleStopStreaming}
+                onRegenerateLast={handleRegenerateLast}
+                onChangeMode={handleChangeThreadMode}
+              />
+            </motion.div>
+          )}
 
-        {activeTab === 'roleplay' && (
-          <div className="flex-1 min-w-0 h-full">
-            <RoleplayView
-              customCharacters={customCharacters}
-              rpThreads={rpThreads}
-              activeRpThread={activeRpThread}
-              planId={activePlanId}
-              onStartStory={handleStartRoleplayStory}
-              onResumeRpThread={(id) => setActiveRpThreadId(id)}
-              onDeleteRpThread={handleDeleteThread}
-              onExitRpThread={() => setActiveRpThreadId(null)}
-              onCreateCharacter={handleCreateCharacter}
-              onDeleteCharacter={handleDeleteCharacter}
-              onOpenBilling={() => setActiveTab('billing')}
-              renderRpChat={(rpThread) => {
-                const story =
-                  allStories.find(
-                    (s) => s.id === (rpThread.storyId ?? rpThread.wrapId),
-                  ) ?? null;
-                return (
-                  <ChatView
-                    thread={rpThread}
-                    activeWrap={activeWrap}
-                    activeStory={story}
-                    nickname={personalization.nickname}
-                    settings={settings}
-                    isStreaming={isStreaming}
-                    loadingMessages={loadingMessages}
-                    planId={activePlanId}
-                    messagesUsed={user ? messagesUsed : guestQuota.used}
-                    messageQuota={user ? messageQuota : guestQuota.limit}
-                    isSignedIn={Boolean(user)}
-                    authReady={authReady}
-                    getIdToken={getIdToken}
-                    onRequireSignIn={openSignInPrompt}
-                    onOpenBilling={() => setActiveTab('billing')}
-                    onOpenRoleplay={() => setActiveRpThreadId(null)}
-                    onSendMessage={handleSendMessage}
-                    onStopStreaming={handleStopStreaming}
-                    onRegenerateLast={handleRegenerateLast}
-                    onChangeMode={handleChangeThreadMode}
-                  />
-                );
-              }}
-            />
-          </div>
-        )}
+          {activeTab === 'roleplay' && (
+            <motion.div
+              key="tab-roleplay"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: VESPER_EASE }}
+              className="flex-1 min-w-0 h-full"
+            >
+              <RoleplayView
+                customCharacters={customCharacters}
+                rpThreads={rpThreads}
+                activeRpThread={activeRpThread}
+                planId={activePlanId}
+                onStartStory={handleStartRoleplayStory}
+                onResumeRpThread={(id) => setActiveRpThreadId(id)}
+                onDeleteRpThread={handleDeleteThread}
+                onExitRpThread={() => setActiveRpThreadId(null)}
+                onCreateCharacter={handleCreateCharacter}
+                onDeleteCharacter={handleDeleteCharacter}
+                onOpenBilling={() => setActiveTab('billing')}
+                renderRpChat={(rpThread) => {
+                  const story =
+                    allStories.find(
+                      (s) => s.id === (rpThread.storyId ?? rpThread.wrapId),
+                    ) ?? null;
+                  return (
+                    <ChatView
+                      thread={rpThread}
+                      activeWrap={activeWrap}
+                      activeStory={story}
+                      nickname={personalization.nickname}
+                      settings={settings}
+                      isStreaming={isStreaming}
+                      loadingMessages={loadingMessages}
+                      planId={activePlanId}
+                      messagesUsed={user ? messagesUsed : guestQuota.used}
+                      messageQuota={user ? messageQuota : guestQuota.limit}
+                      isSignedIn={Boolean(user)}
+                      authReady={authReady}
+                      getIdToken={getIdToken}
+                      onRequireSignIn={openSignInPrompt}
+                      onOpenBilling={() => setActiveTab('billing')}
+                      onOpenRoleplay={() => setActiveRpThreadId(null)}
+                      onSendMessage={handleSendMessage}
+                      onStopStreaming={handleStopStreaming}
+                      onRegenerateLast={handleRegenerateLast}
+                      onChangeMode={handleChangeThreadMode}
+                    />
+                  );
+                }}
+              />
+            </motion.div>
+          )}
 
-        {activeTab === 'billing' && (
-          <div className="flex-1 min-w-0 h-full">
-            <BillingView
-              profile={profile}
-              invoices={invoices}
-              customWrapCount={customCharacters.length}
-              loadingCloud={loadingCloud}
-              isSignedIn={Boolean(user)}
-              onRequireSignIn={openSignInPrompt}
-              onConfirmPlanChange={handleConfirmPlanChange}
-            />
-          </div>
-        )}
+          {activeTab === 'billing' && (
+            <motion.div
+              key="tab-billing"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: VESPER_EASE }}
+              className="flex-1 min-w-0 h-full"
+            >
+              <BillingView
+                profile={profile}
+                invoices={invoices}
+                customWrapCount={customCharacters.length}
+                loadingCloud={loadingCloud}
+                isSignedIn={Boolean(user)}
+                onRequireSignIn={openSignInPrompt}
+                onConfirmPlanChange={handleConfirmPlanChange}
+              />
+            </motion.div>
+          )}
 
-        {activeTab === 'settings' && (
-          <div className="flex-1 min-w-0 h-full">
-            <SettingsView
-              settings={settings}
-              personalization={personalization}
-              threads={threads}
-              profile={profile}
-              isSignedIn={Boolean(user)}
-              onRequireSignIn={openSignInPrompt}
-              onSignOut={handleSignOut}
-              onOpenBilling={() => setActiveTab('billing')}
-              onUpdateSettings={handleUpdateSettings}
-              onUpdatePersonalization={handleUpdatePersonalization}
-              onResetWorkspace={handleResetWorkspace}
-            />
-          </div>
-        )}
+          {activeTab === 'settings' && (
+            <motion.div
+              key="tab-settings"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: VESPER_EASE }}
+              className="flex-1 min-w-0 h-full"
+            >
+              <SettingsView
+                settings={settings}
+                personalization={personalization}
+                threads={threads}
+                profile={profile}
+                isSignedIn={Boolean(user)}
+                onRequireSignIn={openSignInPrompt}
+                onSignOut={handleSignOut}
+                onOpenBilling={() => setActiveTab('billing')}
+                onUpdateSettings={handleUpdateSettings}
+                onUpdatePersonalization={handleUpdatePersonalization}
+                onResetWorkspace={handleResetWorkspace}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
 
       {/* Google Sign-In Gate Sheet */}
@@ -1534,5 +1685,6 @@ export default function App() {
         reason={authReason}
       />
     </div>
+    </MotionConfig >
   );
 }
