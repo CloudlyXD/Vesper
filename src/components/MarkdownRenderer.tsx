@@ -1,4 +1,4 @@
-import { useState, Fragment } from 'react';
+import { memo, useMemo, useState, Fragment } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { parseInlineTokens, parseMarkdownBlocks } from '../utils/markdown';
 
@@ -82,8 +82,8 @@ function CodeCard({ language, code }: { language: string; code: string }) {
   );
 }
 
-export function MarkdownRenderer({ content }: { content: string }) {
-  const blocks = parseMarkdownBlocks(content);
+export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: { content: string }) {
+  const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   return (
     <div className="space-y-2.5 text-[15px] leading-[1.65] text-[#262134] dark:text-[#E2DDF2]">
@@ -149,4 +149,4 @@ export function MarkdownRenderer({ content }: { content: string }) {
       })}
     </div>
   );
-}
+});

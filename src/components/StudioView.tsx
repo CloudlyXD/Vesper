@@ -66,7 +66,7 @@ export function StudioView({ wraps, onRunTemplateInChat }: StudioViewProps) {
   };
 
   return (
-    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-24 md:pb-10">
+    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">

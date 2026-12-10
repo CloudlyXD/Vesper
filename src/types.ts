@@ -52,6 +52,7 @@ export interface ChatThread {
   updatedAt: number;
   pinned?: boolean;
   messagesLoaded?: boolean;
+  messageCount?: number;
 }
 
 export interface StudioTemplate {

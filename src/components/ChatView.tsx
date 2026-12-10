@@ -37,9 +37,11 @@ interface ChatViewProps {
   messagesUsed: number;
   messageQuota: number;
   isSignedIn: boolean;
+  authReady: boolean;
   getIdToken: () => Promise<string | null>;
   onRequireSignIn: (reason?: string) => void;
   onOpenBilling: () => void;
+  onOpenWraps: () => void;
   onSendMessage: (text: string, attachment?: MessageAttachment) => void;
   onStopStreaming: () => void;
   onRegenerateLast: () => void;
@@ -87,6 +89,53 @@ const REASONING_MODES: Array<{
     },
   ];
 
+/**
+ * Smoothly reveals incoming SSE chunks at 60fps via requestAnimationFrame
+ * so bursty token packets glide onto the screen instead of snapping.
+ */
+function StreamingMarkdown({
+  content,
+  streaming,
+  onProgress,
+}: {
+  content: string;
+  streaming: boolean;
+  onProgress?: () => void;
+}) {
+  const [visibleLen, setVisibleLen] = useState(content.length);
+  const visibleLenRef = useRef(visibleLen);
+  visibleLenRef.current = visibleLen;
+
+  useEffect(() => {
+    if (!streaming) {
+      setVisibleLen(content.length);
+      return;
+    }
+    if (visibleLenRef.current >= content.length) return;
+
+    let rafId = 0;
+    const tick = () => {
+      const current = visibleLenRef.current;
+      const target = content.length;
+      if (current >= target) return;
+      const diff = target - current;
+      const step = Math.max(2, Math.ceil(diff * 0.24));
+      const next = Math.min(target, current + step);
+      visibleLenRef.current = next;
+      setVisibleLen(next);
+      onProgress?.();
+      if (next < target) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [content, streaming, onProgress]);
+
+  const displayed = streaming ? content.slice(0, visibleLen) : content;
+  return <MarkdownRenderer content={displayed} />;
+}
+
 export function ChatView({
   thread,
   wraps,
@@ -98,9 +147,11 @@ export function ChatView({
   messagesUsed,
   messageQuota,
   isSignedIn,
+  authReady,
   getIdToken,
   onRequireSignIn,
   onOpenBilling,
+  onOpenWraps,
   onSendMessage,
   onStopStreaming,
   onRegenerateLast,
@@ -114,11 +165,18 @@ export function ChatView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const maxViewportHeightRef = useRef<number>(
+    typeof window !== 'undefined' ? window.innerHeight : 0,
+  );
+  const lastViewportWidthRef = useRef<number>(
+    typeof window !== 'undefined' ? window.innerWidth : 0,
+  );
   const shouldAutoScrollRef = useRef(true);
   const prevThreadIdRef = useRef(thread.id);
   const prevMsgCountRef = useRef(thread.messages.length);
@@ -126,6 +184,12 @@ export function ChatView({
   const lastMessage = thread.messages[thread.messages.length - 1];
   const lastMessageText = lastMessage?.text ?? '';
   const lastMessageError = lastMessage?.error ?? '';
+
+  const scrollToTop = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    el.scrollTo({ top: 0, behavior: 'auto' });
+  };
 
   const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
     const el = scrollContainerRef.current;
@@ -147,6 +211,13 @@ export function ChatView({
     prevThreadIdRef.current = thread.id;
     prevMsgCountRef.current = thread.messages.length;
 
+    if (thread.messages.length === 0) {
+      requestAnimationFrame(() => {
+        scrollToTop();
+      });
+      return;
+    }
+
     if (threadChanged || messageAdded) {
       shouldAutoScrollRef.current = true;
       requestAnimationFrame(() => {
@@ -157,19 +228,28 @@ export function ChatView({
 
   // Follow streaming AI tokens frame-by-frame without jitter (unless user scrolled up)
   useEffect(() => {
-    if (!shouldAutoScrollRef.current) return;
+    if (thread.messages.length === 0 || !shouldAutoScrollRef.current) return;
     const raf = requestAnimationFrame(() => {
       scrollToBottom('auto');
     });
     return () => cancelAnimationFrame(raf);
-  }, [lastMessageText, lastMessageError, isStreaming]);
+  }, [lastMessageText, lastMessageError, isStreaming, thread.messages.length]);
 
-  // Keep latest message aligned when mobile virtual keyboard opens/closes
+  // Keep latest message aligned and tighten bottom gap when mobile virtual keyboard opens/closes
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     const onViewportResize = () => {
-      if (!shouldAutoScrollRef.current) return;
+      if (Math.abs(window.innerWidth - lastViewportWidthRef.current) > 40) {
+        lastViewportWidthRef.current = window.innerWidth;
+        maxViewportHeightRef.current = Math.max(window.innerHeight, vv.height);
+      } else {
+        maxViewportHeightRef.current = Math.max(maxViewportHeightRef.current, vv.height);
+      }
+      const isOpen =
+        window.innerWidth < 768 && maxViewportHeightRef.current - vv.height > 110;
+      setKeyboardOpen(isOpen);
+      if (prevMsgCountRef.current === 0 || !shouldAutoScrollRef.current) return;
       requestAnimationFrame(() => scrollToBottom('auto'));
     };
     vv.addEventListener('resize', onViewportResize);
@@ -186,7 +266,7 @@ export function ChatView({
   const usage = getUsageStatus(messagesUsed, messageQuota);
   const atQuotaLimit = isSignedIn
     ? !canSendMessage(messagesUsed, messageQuota)
-    : messagesUsed >= messageQuota;
+    : authReady && messagesUsed >= messageQuota;
 
   const handleSubmit = () => {
     if (isStreaming) return;
@@ -289,7 +369,7 @@ export function ChatView({
       <div
         ref={scrollContainerRef}
         onScroll={handleFeedScroll}
-        className="flex-1 overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:pt-7 pb-44"
+        className="flex-1 overflow-y-auto [overflow-anchor:none] vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:pt-7 pb-36 md:pb-40"
       >
         <div className="max-w-3xl mx-auto">
           {isWaitingCloudMessages ? (
@@ -462,7 +542,19 @@ export function ChatView({
                     ) : (
                       <div className="pt-0.5">
                         {msg.text ? (
-                          <MarkdownRenderer content={msg.text} />
+                          isLastAssistant && isStreaming ? (
+                            <StreamingMarkdown
+                              content={msg.text}
+                              streaming={isStreaming}
+                              onProgress={() => {
+                                if (shouldAutoScrollRef.current) {
+                                  scrollToBottom('auto');
+                                }
+                              }}
+                            />
+                          ) : (
+                            <MarkdownRenderer content={msg.text} />
+                          )
                         ) : (
                           <p className="text-sm text-[#645E78] dark:text-[#9E97B5]">
                             Thinking…
@@ -516,14 +608,28 @@ export function ChatView({
         </div>
       </div>
 
-      {/* Floating Frosted Glass iOS Composer with smooth bottom fade-out */}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pb-2.5 sm:pb-5 pt-3 bg-gradient-to-t from-[#F4F2FA] via-[#F4F2FA]/60 to-transparent dark:from-[#08070D] dark:via-[#08070D]/60">
+      {/* Floating Frosted Glass iOS Composer with edge-only bottom fade-out */}
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pt-3 ${
+          keyboardOpen
+            ? 'pb-2 sm:pb-5'
+            : 'pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:pb-5'
+        }`}
+      >
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 bottom-0 vesper-bottom-scrim ${
+            keyboardOpen
+              ? 'h-6 sm:h-9'
+              : 'h-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:h-10'
+          }`}
+        />
         <div
           onClick={(e) => {
             if ((e.target as HTMLElement).closest('button, a, input, textarea')) return;
             textareaRef.current?.focus();
           }}
-          className="pointer-events-auto max-w-3xl mx-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
+          className="relative z-10 pointer-events-auto max-w-3xl mx-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
         >
           {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
           {isSignedIn && (usage.state === 'warning' || usage.state === 'limit') && (
@@ -542,7 +648,7 @@ export function ChatView({
               </button>
             </div>
           )}
-          {!isSignedIn && (atQuotaLimit || messagesUsed >= 7) && (
+          {authReady && !isSignedIn && (atQuotaLimit || messagesUsed >= 7) && (
             <div
               className={`flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl text-xs tabular-nums ${
                 atQuotaLimit
@@ -682,6 +788,17 @@ export function ChatView({
                 rows={1}
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
+                onFocus={() => {
+                  if (window.innerWidth < 768) setKeyboardOpen(true);
+                }}
+                onBlur={() => {
+                  const vv = window.visualViewport;
+                  const stillOpen =
+                    vv && window.innerWidth < 768
+                      ? maxViewportHeightRef.current - vv.height > 110
+                      : false;
+                  setKeyboardOpen(stillOpen);
+                }}
                 onKeyDown={handleKeyDown}
                 placeholder={
                   atQuotaLimit
@@ -770,6 +887,17 @@ export function ChatView({
             );
           })}
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            setWrapSheetOpen(false);
+            onOpenWraps();
+          }}
+          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-2xl text-xs font-medium bg-[#6D28D9]/8 dark:bg-[#8B5CF6]/16 hover:bg-[#6D28D9]/14 dark:hover:bg-[#8B5CF6]/24 text-[#5B21B6] dark:text-[#DDD6FE] transition-colors"
+        >
+          <span>Manage &amp; create custom wraps</span>
+          <ArrowUp className="w-3.5 h-3.5 rotate-45" aria-hidden="true" />
+        </button>
       </IosBottomSheet>
 
       {/* Bottom Sheet: Reasoning Mode Picker */}
@@ -828,6 +956,17 @@ export function ChatView({
             );
           })}
         </div>
+        <button
+          type="button"
+          onClick={() => {
+            setWrapSheetOpen(false);
+            onOpenWraps();
+          }}
+          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-2xl text-xs font-medium bg-[#6D28D9]/8 dark:bg-[#8B5CF6]/16 hover:bg-[#6D28D9]/14 dark:hover:bg-[#8B5CF6]/24 text-[#5B21B6] dark:text-[#DDD6FE] transition-colors"
+        >
+          <span>Manage &amp; create custom wraps</span>
+          <ArrowUp className="w-3.5 h-3.5 rotate-45" aria-hidden="true" />
+        </button>
       </IosBottomSheet>
     </div>
   );

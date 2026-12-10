@@ -42,33 +42,22 @@ export function WrapIcon({
           />
         );
       }
-      if (variant === 'whiteBg') {
-        return (
-          <img
-            src={velorisWhiteBgImg}
-            alt=""
-            aria-hidden="true"
-            draggable={false}
-            className={`${className} object-contain select-none rounded-sm`}
-          />
-        );
-      }
-      if (variant === 'pcWhiteBg') {
+      if (variant === 'whiteBg' || variant === 'pcWhiteBg') {
         return (
           <>
-            <img
-              src={velorisDefaultImg}
-              alt=""
-              aria-hidden="true"
-              draggable={false}
-              className={`${className} object-contain select-none md:hidden`}
-            />
             <img
               src={velorisWhiteBgImg}
               alt=""
               aria-hidden="true"
               draggable={false}
-              className={`${className} object-contain select-none hidden md:block rounded-sm`}
+              className={`${className} object-contain select-none dark:hidden rounded-sm`}
+            />
+            <img
+              src={velorisDefaultImg}
+              alt=""
+              aria-hidden="true"
+              draggable={false}
+              className={`${className} object-contain select-none hidden dark:block`}
             />
           </>
         );

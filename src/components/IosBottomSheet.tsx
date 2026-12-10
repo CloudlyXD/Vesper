@@ -68,21 +68,21 @@ export function IosBottomSheet({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            style={{ opacity: backdropOpacity }}
+            transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
             onClick={onClose}
-            className="fixed inset-0 bg-[#14111E]/40 dark:bg-black/60 md:bg-[#14111E]/30 md:backdrop-blur-md"
-          />
+            className="fixed inset-0 will-change-[opacity]"
+          >
+            <motion.div
+              style={{ opacity: backdropOpacity }}
+              className="w-full h-full bg-[#14111E]/40 dark:bg-black/60 md:bg-[#14111E]/32 md:backdrop-blur-sm"
+            />
+          </motion.div>
 
           <motion.div
-            initial={isMobile ? { y: '100%', opacity: 1 } : { y: 32, opacity: 0 }}
-            animate={{ y: 0, opacity: 1 }}
-            exit={isMobile ? { y: '100%', opacity: 1 } : { y: 24, opacity: 0 }}
-            transition={
-              isMobile
-                ? { type: 'tween', duration: 0.22, ease: [0.22, 1, 0.36, 1] }
-                : { type: 'spring', stiffness: 400, damping: 38, mass: 0.9 }
-            }
+            initial={isMobile ? { y: '100%', opacity: 1 } : { y: 20, opacity: 0, scale: 0.98 }}
+            animate={{ y: 0, opacity: 1, scale: 1 }}
+            exit={isMobile ? { y: '100%', opacity: 1 } : { y: 14, opacity: 0, scale: 0.98 }}
+            transition={{ type: 'tween', duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
             style={{ y }}
             drag={isMobile ? 'y' : false}
             dragControls={dragControls}
@@ -92,7 +92,7 @@ export function IosBottomSheet({
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0.04, bottom: 0.7 }}
             onDragEnd={handleDragEnd}
-            className="relative z-10 w-full md:max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] md:rounded-[28px] bg-[#F8F6FC] dark:bg-[#141020] md:ios-glass border-t md:border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden will-change-transform"
+            className="relative z-10 w-full md:max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] md:rounded-[28px] bg-[#F8F6FC] dark:bg-[#141020] md:bg-[#F8F6FC]/92 md:dark:bg-[#161224]/92 md:backdrop-blur-xl border-t md:border border-black/[0.08] dark:border-white/[0.12] shadow-2xl overflow-hidden will-change-transform"
           >
             {/* Draggable iOS Grab Handle + Header (phone-only drag) */}
             <div
@@ -129,7 +129,7 @@ export function IosBottomSheet({
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto vesper-scroll p-5 pb-safe">
+            <div className="flex-1 overflow-y-auto vesper-scroll px-5 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] md:pb-6">
               {children}
             </div>
           </motion.div>

@@ -59,8 +59,11 @@ import { WrapsView } from './components/WrapsView';
 const STORAGE_KEYS = {
   threads: 'vesper.threads.v1',
   incognitoThreads: 'vesper.incognito.threads.v1',
+  cloudThreadsCache: 'vesper.cloudThreads.v1',
+  lastUid: 'vesper.lastUid.v1',
   wraps: 'vesper.wraps.v1',
   settings: 'vesper.settings.v1',
+  theme: 'vesper.theme.v1',
   activeThreadId: 'vesper.activeThread.v1',
 };
 
@@ -83,6 +86,7 @@ function createGuestBlankThread(): ChatThread {
 export default function App() {
   const {
     user,
+    authReady,
     signingIn,
     authError,
     profile,
@@ -104,11 +108,38 @@ export default function App() {
     return [...custom, ...DEFAULT_WRAPS];
   });
   const [threads, setThreads] = useState<ChatThread[]>(() => {
+    try {
+      const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
+      if (lastUid) {
+        const cached = loadJson<ChatThread[] | null>(
+          `${STORAGE_KEYS.cloudThreadsCache}:${lastUid}`,
+          null,
+        );
+        if (cached && cached.length > 0) {
+          return [createGuestBlankThread(), ...cached];
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
     const saved = loadJson<ChatThread[] | null>(STORAGE_KEYS.incognitoThreads, null);
-    return saved && saved.length > 0 ? saved : [createGuestBlankThread()];
+    return saved && saved.length > 0 ? [createGuestBlankThread(), ...saved] : [createGuestBlankThread()];
   });
   const [activeThreadId, setActiveThreadId] = useState<string>(() => {
+    try {
+      const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
+      if (lastUid) {
+        const savedAccountId = window.localStorage.getItem(
+          `${STORAGE_KEYS.activeThreadId}:${lastUid}`,
+        );
+        if (savedAccountId === '__new__') return '';
+        if (savedAccountId) return savedAccountId;
+      }
+    } catch {
+      // Ignore storage errors
+    }
     const savedId = window.localStorage.getItem(STORAGE_KEYS.activeThreadId);
+    if (savedId === '__new__') return '';
     return savedId || '';
   });
   const [activeTab, setActiveTab] = useState<TabId>('chat');
@@ -129,6 +160,9 @@ export default function App() {
   const syncedThreadIdsRef = useRef<Set<string>>(new Set());
   const isStreamingRef = useRef(false);
   isStreamingRef.current = isStreaming;
+  const userInteractedThreadRef = useRef(false);
+  const activeThreadIdRef = useRef(activeThreadId);
+  activeThreadIdRef.current = activeThreadId;
 
   const activeThread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
 
@@ -139,18 +173,40 @@ export default function App() {
   }, [activeThread, activeThreadId]);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', settings.theme === 'dark');
-  }, [settings.theme]);
-
-  // Persist local preview state only when signed out
-  useEffect(() => {
-    if (user) return;
+    const isDark = settings.theme === 'dark';
+    document.documentElement.classList.toggle('dark', isDark);
+    document.documentElement.style.colorScheme = isDark ? 'dark' : 'light';
     try {
+      window.localStorage.setItem(STORAGE_KEYS.theme, settings.theme);
       window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
     } catch {
       // Ignore quota errors
     }
-  }, [settings, user]);
+  }, [settings]);
+
+  // Cache signed-in user's thread list for instant zero-flicker sidebar render on next load
+  useEffect(() => {
+    if (!user) return;
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.lastUid, user.uid);
+      const cacheable = threads
+        .filter((t) => t.messages.length > 0 || (t.messageCount ?? 0) > 0)
+        .slice(0, 40)
+        .map((t) => ({
+          ...t,
+          messages: t.messages.slice(-20).map((m) => ({
+            ...m,
+            attachment: undefined,
+          })),
+        }));
+      window.localStorage.setItem(
+        `${STORAGE_KEYS.cloudThreadsCache}:${user.uid}`,
+        JSON.stringify(cacheable),
+      );
+    } catch {
+      // Ignore quota errors
+    }
+  }, [threads, user]);
 
   useEffect(() => {
     if (user) return;
@@ -163,7 +219,7 @@ export default function App() {
 
   // Sync server-enforced guest quota (10 text messages / 24h) when signed out
   useEffect(() => {
-    if (user) return;
+    if (!authReady || user) return;
     let cancelled = false;
     void fetchGuestStatus().then((status) => {
       if (!cancelled) setGuestQuota(status);
@@ -171,7 +227,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [user]);
+  }, [authReady, user]);
 
   // Persist real Incognito Chat threads (with messages) across page refreshes when signed out
   useEffect(() => {
@@ -190,17 +246,33 @@ export default function App() {
   }, [threads, user]);
 
   useEffect(() => {
-    if (activeThread?.id) {
-      try {
-        const scopedKey = user
-          ? `${STORAGE_KEYS.activeThreadId}:${user.uid}`
-          : STORAGE_KEYS.activeThreadId;
-        window.localStorage.setItem(scopedKey, activeThread.id);
-      } catch {
-        // Ignore quota errors
+    if (!activeThread?.id) return;
+    const isRealThread =
+      activeThread.messages.length > 0 ||
+      (activeThread.messageCount ?? 0) > 0 ||
+      syncedThreadIdsRef.current.has(activeThread.id);
+    try {
+      if (user) {
+        if (isRealThread) {
+          window.localStorage.setItem(
+            `${STORAGE_KEYS.activeThreadId}:${user.uid}`,
+            activeThread.id,
+          );
+        } else if (userInteractedThreadRef.current) {
+          window.localStorage.setItem(
+            `${STORAGE_KEYS.activeThreadId}:${user.uid}`,
+            '__new__',
+          );
+        }
+      } else if (isRealThread) {
+        window.localStorage.setItem(STORAGE_KEYS.activeThreadId, activeThread.id);
+      } else if (userInteractedThreadRef.current) {
+        window.localStorage.setItem(STORAGE_KEYS.activeThreadId, '__new__');
       }
+    } catch {
+      // Ignore quota errors
     }
-  }, [activeThread?.id, user]);
+  }, [activeThread?.id, activeThread?.messages.length, activeThread?.messageCount, user]);
 
   // Real-time cloud sync: profile, settings, threads, custom wraps, and invoices per account
   useEffect(() => {
@@ -241,16 +313,19 @@ export default function App() {
                 const byId = new Map<string, ChatThread>();
                 for (const st of serverThreads) byId.set(st.id, st);
                 for (const pt of prev) {
-                  if (pt.messages.length > 0 && !byId.has(pt.id)) {
+                  if ((pt.messages.length > 0 || pt.id === activeThreadIdRef.current) && !byId.has(pt.id)) {
                     byId.set(pt.id, pt);
                   }
                 }
                 return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
               });
-              if (savedAccountThreadId && serverThreads.some((t) => t.id === savedAccountThreadId)) {
+              if (
+                !userInteractedThreadRef.current &&
+                savedAccountThreadId &&
+                savedAccountThreadId !== '__new__' &&
+                serverThreads.some((t) => t.id === savedAccountThreadId)
+              ) {
                 setActiveThreadId(savedAccountThreadId);
-              } else {
-                setActiveThreadId(serverThreads[0].id);
               }
             })
             .catch(() => {
@@ -323,11 +398,13 @@ export default function App() {
                   return ct;
                 });
 
-                // Keep any unsynced local/server-DB threads so history is never dropped
+                // Keep any unsynced local/server-DB threads (and the user's active new chat) so history is never dropped
                 const localUnsynced = prev.filter(
                   (t) =>
                     !cloudIds.has(t.id) &&
-                    (t.messages.length > 0 || t.messagesLoaded === true),
+                    (t.messages.length > 0 ||
+                      t.messagesLoaded === true ||
+                      t.id === activeThreadIdRef.current),
                 );
 
                 const combined = [...localUnsynced, ...mergedCloud];
@@ -345,13 +422,13 @@ export default function App() {
 
               if (!initialThreadsHandled) {
                 initialThreadsHandled = true;
-                if (cloudThreads.length > 0) {
-                  const preferred =
-                    savedAccountThreadId &&
-                    cloudThreads.some((t) => t.id === savedAccountThreadId)
-                      ? savedAccountThreadId
-                      : cloudThreads[0].id;
-                  setActiveThreadId(preferred);
+                if (
+                  !userInteractedThreadRef.current &&
+                  savedAccountThreadId &&
+                  savedAccountThreadId !== '__new__' &&
+                  cloudThreads.some((t) => t.id === savedAccountThreadId)
+                ) {
+                  setActiveThreadId(savedAccountThreadId);
                 }
                 setLoadingCloud(false);
               }
@@ -441,6 +518,7 @@ export default function App() {
       window.localStorage.removeItem(STORAGE_KEYS.wraps);
       window.localStorage.removeItem(STORAGE_KEYS.settings);
       window.localStorage.removeItem(STORAGE_KEYS.activeThreadId);
+      window.localStorage.removeItem(STORAGE_KEYS.lastUid);
     } catch {
       // Ignore storage errors
     }
@@ -453,14 +531,45 @@ export default function App() {
   };
 
   const handleNewThread = (wrapId?: string) => {
+    userInteractedThreadRef.current = true;
     const targetWrap = wraps.find((w) => w.id === wrapId) ?? activeWrap;
     const desiredMode = targetWrap.defaultMode ?? settings.defaultMode;
     const safeMode: ReasoningMode = canUseReasoningMode(activePlanId, desiredMode)
       ? desiredMode
       : 'balanced';
+
+    const existingDraft = threads.find(
+      (t) => t.messages.length === 0 && (t.messageCount ?? 0) === 0,
+    );
+
+    if (existingDraft) {
+      if (wrapId && (existingDraft.wrapId !== targetWrap.id || existingDraft.mode !== safeMode)) {
+        setThreads((prev) =>
+          prev
+            .filter(
+              (t) =>
+                t.id === existingDraft.id ||
+                t.messages.length > 0 ||
+                (t.messageCount ?? 0) > 0,
+            )
+            .map((t) =>
+              t.id === existingDraft.id
+                ? { ...t, wrapId: targetWrap.id, mode: safeMode }
+                : t,
+            ),
+        );
+      }
+      setActiveThreadId(existingDraft.id);
+      setActiveTab('chat');
+      return;
+    }
+
     const fresh = createThread(targetWrap, safeMode);
     fresh.messagesLoaded = true;
-    setThreads((prev) => [fresh, ...prev]);
+    setThreads((prev) => [
+      fresh,
+      ...prev.filter((t) => t.messages.length > 0 || (t.messageCount ?? 0) > 0),
+    ]);
     setActiveThreadId(fresh.id);
     setActiveTab('chat');
   };
@@ -551,9 +660,11 @@ export default function App() {
     userMsg?: ChatMessage;
     assistantMsg: ChatMessage;
   }) => {
-    if (!user || !profile) return;
+    if (!user) return;
     const ensureCreated = !syncedThreadIdsRef.current.has(params.threadSnapshot.id);
-    const nextUsed = Math.min(profile.messageQuota, profile.messagesUsed + 1);
+    const currentUsed = profile?.messagesUsed ?? 0;
+    const currentQuota = profile?.messageQuota ?? 50;
+    const nextUsed = Math.min(currentQuota, currentUsed + 1);
 
     try {
       await persistCloudExchange({
@@ -696,101 +807,125 @@ export default function App() {
       let buffer = '';
       let accumulated = '';
       let doneMeta: { model?: string; latencyMs?: number } | null = null;
+      let deltaRafId = 0;
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const jsonStr = trimmed.slice(5).trim();
-          if (!jsonStr) continue;
-
-          try {
-            const event = JSON.parse(jsonStr) as {
-              type: 'delta' | 'done' | 'error';
-              text?: string;
-              model?: string;
-              latencyMs?: number;
-              error?: string;
-              guestQuota?: GuestQuotaStatus;
-            };
-
-            if (event.type === 'delta' && event.text) {
-              accumulated += event.text;
-              setThreads((prev) =>
-                prev.map((t) =>
-                  t.id === threadWithUser.id
-                    ? {
-                      ...t,
-                      messages: t.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? { ...m, text: accumulated }
-                          : m,
-                      ),
-                    }
-                    : t,
+      const flushDelta = () => {
+        deltaRafId = 0;
+        const snapshot = accumulated;
+        setThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadWithUser.id
+              ? {
+                ...t,
+                messages: t.messages.map((m) =>
+                  m.id === assistantMsgId ? { ...m, text: snapshot } : m,
                 ),
-              );
-            } else if (event.type === 'done') {
-              doneMeta = { model: event.model, latencyMs: event.latencyMs };
-              if (event.guestQuota) {
-                setGuestQuota(event.guestQuota);
               }
-              setThreads((prev) =>
-                prev.map((t) =>
-                  t.id === threadWithUser.id
-                    ? {
-                      ...t,
-                      messages: t.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                            ...m,
-                            model: event.model,
-                            latencyMs: event.latencyMs,
-                          }
-                          : m,
-                      ),
-                    }
-                    : t,
-                ),
-              );
-            } else if (event.type === 'error') {
-              setThreads((prev) =>
-                prev.map((t) =>
-                  t.id === threadWithUser.id
-                    ? {
-                      ...t,
-                      messages: t.messages.map((m) =>
-                        m.id === assistantMsgId
-                          ? {
-                            ...m,
-                            error: event.error || 'Generation interrupted.',
-                          }
-                          : m,
-                      ),
-                    }
-                    : t,
-                ),
-              );
+              : t,
+          ),
+        );
+      };
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const jsonStr = trimmed.slice(5).trim();
+            if (!jsonStr) continue;
+
+            try {
+              const event = JSON.parse(jsonStr) as {
+                type: 'delta' | 'done' | 'error';
+                text?: string;
+                model?: string;
+                latencyMs?: number;
+                error?: string;
+                guestQuota?: GuestQuotaStatus;
+              };
+
+              if (event.type === 'delta' && event.text) {
+                accumulated += event.text;
+                if (!deltaRafId) {
+                  deltaRafId = requestAnimationFrame(flushDelta);
+                }
+              } else if (event.type === 'done') {
+                if (deltaRafId) {
+                  cancelAnimationFrame(deltaRafId);
+                  deltaRafId = 0;
+                }
+                doneMeta = { model: event.model, latencyMs: event.latencyMs };
+                if (event.guestQuota) {
+                  setGuestQuota(event.guestQuota);
+                }
+                const finalSnapshot = accumulated;
+                setThreads((prev) =>
+                  prev.map((t) =>
+                    t.id === threadWithUser.id
+                      ? {
+                        ...t,
+                        messages: t.messages.map((m) =>
+                          m.id === assistantMsgId
+                            ? {
+                              ...m,
+                              text: finalSnapshot,
+                              model: event.model,
+                              latencyMs: event.latencyMs,
+                            }
+                            : m,
+                        ),
+                      }
+                      : t,
+                  ),
+                );
+              } else if (event.type === 'error') {
+                if (deltaRafId) {
+                  cancelAnimationFrame(deltaRafId);
+                  deltaRafId = 0;
+                }
+                setThreads((prev) =>
+                  prev.map((t) =>
+                    t.id === threadWithUser.id
+                      ? {
+                        ...t,
+                        messages: t.messages.map((m) =>
+                          m.id === assistantMsgId
+                            ? {
+                              ...m,
+                              error: event.error || 'Generation interrupted.',
+                            }
+                            : m,
+                        ),
+                      }
+                      : t,
+                  ),
+                );
+              }
+            } catch {
+              // Skip malformed SSE line
             }
-          } catch {
-            // Skip malformed SSE line
           }
+        }
+      } finally {
+        if (deltaRafId) {
+          cancelAnimationFrame(deltaRafId);
+          flushDelta();
         }
       }
 
-      if (doneMeta && accumulated) {
+      if (accumulated) {
         const completedAssistant: ChatMessage = {
           ...assistantPlaceholder,
           text: accumulated,
-          model: doneMeta.model,
-          latencyMs: doneMeta.latencyMs,
+          model: doneMeta?.model,
+          latencyMs: doneMeta?.latencyMs,
         };
         const completedThread: ChatThread = {
           ...threadWithUser,
@@ -836,6 +971,7 @@ export default function App() {
     text: string,
     attachment?: MessageAttachment,
   ) => {
+    userInteractedThreadRef.current = true;
     if (!user) {
       if (attachment) {
         openSignInPrompt('Image attachments require signing in with Google. Incognito Chat supports 10 text-only messages per 24h.');
@@ -896,6 +1032,7 @@ export default function App() {
 
   const handleRegenerateLast = () => {
     if (!activeThread || isStreaming) return;
+    userInteractedThreadRef.current = true;
     if (!user) {
       openSignInPrompt('Sign in with Google to regenerate responses.');
       return;
@@ -941,9 +1078,30 @@ export default function App() {
   const handleStopStreaming = () => {
     abortRef.current?.abort();
     setIsStreaming(false);
+    const targetId = activeThreadIdRef.current;
+    if (!targetId) return;
+    setThreads((prev) =>
+      prev.map((t) => {
+        if (t.id !== targetId) return t;
+        const lastIdx = t.messages.length - 1;
+        const lastMsg = t.messages[lastIdx];
+        if (lastMsg && lastMsg.role === 'assistant' && !lastMsg.text && !lastMsg.error) {
+          return {
+            ...t,
+            messages: t.messages.map((m, idx) =>
+              idx === lastIdx
+                ? { ...m, error: 'Stopped before a response was generated.' }
+                : m,
+            ),
+          };
+        }
+        return t;
+      }),
+    );
   };
 
   const handleRunTemplateInChat = (wrapId: string, prompt: string) => {
+    userInteractedThreadRef.current = true;
     if (!user) {
       openSignInPrompt('Sign in with Google to launch Prompt Studio runs.');
       return;
@@ -1012,6 +1170,7 @@ export default function App() {
   };
 
   const handleConfirmPlanChange = async (planId: PlanId, billingCycle: BillingCycle) => {
+    userInteractedThreadRef.current = true;
     if (!user) {
       openSignInPrompt('Sign in with Google to update your subscription plan.');
       return;
@@ -1036,7 +1195,30 @@ export default function App() {
   };
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
   const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncViewport = () => {
+      if (window.innerWidth >= 768) {
+        setMobileViewportHeight(null);
+        return;
+      }
+      const keyboardLikelyOpen = window.innerHeight - vv.height > 110;
+      setMobileViewportHeight(keyboardLikelyOpen ? Math.round(vv.height) : null);
+      if (keyboardLikelyOpen && window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
+    };
+    vv.addEventListener('resize', syncViewport);
+    vv.addEventListener('scroll', syncViewport);
+    return () => {
+      vv.removeEventListener('resize', syncViewport);
+      vv.removeEventListener('scroll', syncViewport);
+    };
+  }, []);
 
   const navItems: Array<{ id: TabId; label: string; icon: typeof MessageSquare }> = [
     { id: 'chat', label: 'Chat', icon: MessageSquare },
@@ -1045,9 +1227,13 @@ export default function App() {
     { id: 'billing', label: 'Billing', icon: CreditCard },
     { id: 'settings', label: 'Settings', icon: SettingsIcon },
   ];
+  const activeTabLabel = navItems.find((n) => n.id === activeTab)?.label ?? 'Chat';
 
   return (
-    <div className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden">
+    <div
+      style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
+      className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden"
+    >
       {/* Subtle Apple-grade Atmospheric Light Field for Frosted Glass Refraction */}
       <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
         <div className="absolute -top-[18%] -left-[8%] w-[55vw] h-[55vw] max-w-[680px] max-h-[680px] rounded-full bg-[#DDD6FE]/55 dark:bg-[#4C1D95]/22 blur-[110px]" />
@@ -1055,40 +1241,53 @@ export default function App() {
         <div className="absolute -bottom-[20%] left-[25%] w-[45vw] h-[45vw] max-w-[540px] max-h-[540px] rounded-full bg-[#E0E7FF]/45 dark:bg-[#312E81]/18 blur-[110px]" />
       </div>
 
-      {/* Mobile Top Fade-Out Scrim behind the floating glass header */}
+      {/* Mobile Top Edge Fade-Out Scrim (covers gap above floating glass header without muting glass) */}
       <div
         aria-hidden="true"
-        className="md:hidden pointer-events-none fixed top-0 inset-x-0 h-16 bg-gradient-to-b from-[#F4F2FA]/90 via-[#F4F2FA]/40 to-transparent dark:from-[#08070D]/90 dark:via-[#08070D]/40 dark:to-transparent z-20"
+        className="md:hidden pointer-events-none fixed top-0 inset-x-0 h-7 vesper-top-scrim z-20"
       />
 
       {/* Floating Glass Header on mobile, classic docked header on PC */}
-      <header className="absolute md:relative top-2.5 md:top-auto inset-x-3 md:inset-x-auto shrink-0 h-12 md:h-14 flex items-center justify-between gap-8 px-4 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] md:shadow-none z-30">
-        {/* Zone 1: Brand Title + Mobile Drawer Trigger */}
-        <div className="flex items-center gap-2 shrink-0">
-          {activeTab === 'chat' && (
-            <button
-              type="button"
-              onClick={() => {
-                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-                  setDesktopSidebarOpen((prev) => !prev);
-                } else {
-                  setMobileDrawerOpen(true);
-                }
-              }}
-              aria-label="Toggle conversations sidebar"
-              title="Toggle sidebar"
-              className="min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors"
-            >
-              <SidebarSlideIcon className="w-5 h-5" />
-            </button>
-          )}
+      <header className="absolute md:relative top-2.5 md:top-auto inset-x-3 md:inset-x-auto shrink-0 h-12 md:h-14 flex items-center justify-between gap-4 md:gap-8 px-4 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] md:shadow-none z-30">
+        {/* Zone 1: Brand Title + Drawer Trigger */}
+        <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
-            onClick={() => setActiveTab('chat')}
-            className="text-lg font-display font-bold tracking-tight text-[#14111E] dark:text-[#F4F2FA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
+            onClick={() => {
+              if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                if (activeTab !== 'chat') {
+                  setActiveTab('chat');
+                  setDesktopSidebarOpen(true);
+                } else {
+                  setDesktopSidebarOpen((prev) => !prev);
+                }
+              } else {
+                setMobileDrawerOpen(true);
+              }
+            }}
+            aria-label="Toggle navigation and conversations drawer"
+            title="Toggle sidebar"
+            className={`min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0 ${
+              activeTab === 'chat' ? '' : 'lg:hidden'
+            }`}
           >
-            Vesper
+            <SidebarSlideIcon className="w-5 h-5" />
           </button>
+          <div className="flex items-baseline gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setActiveTab('chat')}
+              className="text-lg leading-none font-display font-bold tracking-tight text-[#14111E] dark:text-[#F4F2FA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
+            >
+              Vesper
+            </button>
+            {activeTab !== 'chat' && (
+              <span className="md:hidden inline-flex items-baseline gap-1.5 text-[13px] leading-none font-medium text-[#645E78] dark:text-[#9E97B5] truncate">
+                <span aria-hidden="true" className="opacity-45">/</span>
+                <span className="text-[#5B21B6] dark:text-[#C4B5FD] truncate">{activeTabLabel}</span>
+              </span>
+            )}
+          </div>
         </div>
 
         {/* Zone 2: Desktop Single-Line Navigation Links */}
@@ -1136,7 +1335,7 @@ export default function App() {
       {/* Main Workspace */}
       <main
         onTouchStart={(e) => {
-          if (activeTab !== 'chat' || mobileDrawerOpen) return;
+          if (mobileDrawerOpen) return;
           const t = e.touches[0];
           if (!t) return;
           if (t.clientX <= window.innerWidth * 0.6) {
@@ -1166,49 +1365,64 @@ export default function App() {
         }}
         className="relative flex-1 min-h-0 flex overflow-hidden"
       >
+        {activeThread && (
+          <Sidebar
+            threads={threads}
+            activeThreadId={activeThread.id}
+            activeTab={activeTab}
+            wraps={wraps}
+            profile={profile}
+            isSignedIn={Boolean(user)}
+            authReady={authReady}
+            onSelectTab={(tab) => setActiveTab(tab)}
+            onSelectThread={(id) => {
+              userInteractedThreadRef.current = true;
+              setThreads((prev) =>
+                prev.filter(
+                  (t) =>
+                    t.id === id || t.messages.length > 0 || (t.messageCount ?? 0) > 0,
+                ),
+              );
+              setActiveThreadId(id);
+              setActiveTab('chat');
+            }}
+            onNewThread={() => handleNewThread()}
+            onTogglePin={handleTogglePinThread}
+            onDeleteThread={handleDeleteThread}
+            onOpenSettings={() => setActiveTab('settings')}
+            onRequireSignIn={openSignInPrompt}
+            onSignOut={handleSignOut}
+            mobileOpen={mobileDrawerOpen}
+            desktopOpen={activeTab === 'chat' && desktopSidebarOpen}
+            onCloseMobile={() => setMobileDrawerOpen(false)}
+          />
+        )}
+
         {activeTab === 'chat' && activeThread && (
-          <>
-            <Sidebar
-              threads={threads}
-              activeThreadId={activeThread.id}
+          <div className="flex-1 min-w-0 h-full">
+            <ChatView
+              thread={activeThread}
               wraps={wraps}
-              profile={profile}
+              activeWrap={activeWrap}
+              settings={settings}
+              isStreaming={isStreaming}
+              loadingMessages={loadingMessages}
+              planId={activePlanId}
+              messagesUsed={user ? messagesUsed : guestQuota.used}
+              messageQuota={user ? messageQuota : guestQuota.limit}
               isSignedIn={Boolean(user)}
-              guestQuota={guestQuota}
-              onSelectThread={(id) => setActiveThreadId(id)}
-              onNewThread={() => handleNewThread()}
-              onTogglePin={handleTogglePinThread}
-              onDeleteThread={handleDeleteThread}
-              onOpenBilling={() => setActiveTab('billing')}
+              authReady={authReady}
+              getIdToken={getIdToken}
               onRequireSignIn={openSignInPrompt}
-              onSignOut={handleSignOut}
-              mobileOpen={mobileDrawerOpen}
-              desktopOpen={desktopSidebarOpen}
-              onCloseMobile={() => setMobileDrawerOpen(false)}
+              onOpenBilling={() => setActiveTab('billing')}
+              onOpenWraps={() => setActiveTab('wraps')}
+              onSendMessage={handleSendMessage}
+              onStopStreaming={handleStopStreaming}
+              onRegenerateLast={handleRegenerateLast}
+              onChangeWrap={handleChangeThreadWrap}
+              onChangeMode={handleChangeThreadMode}
             />
-            <div className="flex-1 min-w-0 h-full">
-              <ChatView
-                thread={activeThread}
-                wraps={wraps}
-                activeWrap={activeWrap}
-                settings={settings}
-                isStreaming={isStreaming}
-                loadingMessages={loadingMessages}
-                planId={activePlanId}
-                messagesUsed={user ? messagesUsed : guestQuota.used}
-                messageQuota={user ? messageQuota : guestQuota.limit}
-                isSignedIn={Boolean(user)}
-                getIdToken={getIdToken}
-                onRequireSignIn={openSignInPrompt}
-                onOpenBilling={() => setActiveTab('billing')}
-                onSendMessage={handleSendMessage}
-                onStopStreaming={handleStopStreaming}
-                onRegenerateLast={handleRegenerateLast}
-                onChangeWrap={handleChangeThreadWrap}
-                onChangeMode={handleChangeThreadMode}
-              />
-            </div>
-          </>
+          </div>
         )}
 
         {activeTab === 'wraps' && (
@@ -1264,36 +1478,6 @@ export default function App() {
           </div>
         )}
       </main>
-
-      {/* Mobile Floating Frosted iOS Glass Dock (within 15% sticky height cap) */}
-      <div className="md:hidden shrink-0 px-3 pt-1 pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] z-30">
-        <nav
-          aria-label="Mobile tab bar"
-          className="grid grid-cols-5 items-center rounded-[24px] ios-glass border p-1 shadow-[0_10px_30px_rgba(36,18,82,0.12)] dark:shadow-[0_10px_34px_rgba(0,0,0,0.45)]"
-        >
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                aria-current={active ? 'page' : undefined}
-                className={`relative flex flex-col items-center justify-center min-h-[48px] py-1 rounded-[18px] transition-colors active:scale-[0.96] ${active
-                  ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#DDD6FE]'
-                  : 'text-[#5E5773] dark:text-[#A39CB9]'
-                  }`}
-              >
-                <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
-                <span className="text-[10px] font-medium tracking-tight mt-0.5 whitespace-nowrap">
-                  {item.label}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
 
       {/* Google Sign-In Gate Sheet */}
       <AuthSheet

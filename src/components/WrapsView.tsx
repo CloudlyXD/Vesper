@@ -110,7 +110,7 @@ export function WrapsView({
   };
 
   return (
-    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-24 md:pb-10">
+    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1.5">
@@ -183,7 +183,7 @@ export function WrapsView({
                 <div className="space-y-3">
                   <div className="flex items-start justify-between gap-3">
                     <span className="w-10 h-10 rounded-2xl bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#DDD6FE] border border-white/60 dark:border-white/[0.08] flex items-center justify-center shrink-0">
-                      <WrapIcon name={wrap.iconName} className="w-5 h-5" />
+                      <WrapIcon name={wrap.iconName} variant="whiteBg" className="w-5 h-5" />
                     </span>
                     <div className="flex items-center gap-1">
                       <button
@@ -354,7 +354,7 @@ export function WrapsView({
                       : 'bg-[#F7F6FA] dark:bg-[#1B172A] text-[#645E78] dark:text-[#9E97B5] border-[#E4DFF0] dark:border-[#2C2642]'
                       }`}
                   >
-                    <WrapIcon name={choice.id} active={active} className="w-4 h-4" />
+                    <WrapIcon name={choice.id} active={active} variant="whiteBg" className="w-4 h-4" />
                   </button>
                 );
               })}

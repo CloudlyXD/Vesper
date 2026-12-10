@@ -174,6 +174,7 @@ export function subscribeUserThreads(
           pinned: Boolean(data.pinned),
           messages: [],
           messagesLoaded: false,
+          messageCount: typeof data.messageCount === 'number' ? data.messageCount : 0,
           createdAt: toMillis(data.createdAt),
           updatedAt: toMillis(data.updatedAt),
         } satisfies ChatThread;
@@ -300,6 +301,7 @@ export async function fetchUserThreads(uid: string): Promise<ChatThread[]> {
         pinned: Boolean(data.pinned),
         messages: [],
         messagesLoaded: false,
+        messageCount: typeof data.messageCount === 'number' ? data.messageCount : 0,
         createdAt: toMillis(data.createdAt),
         updatedAt: toMillis(data.updatedAt),
       };
@@ -404,23 +406,40 @@ export async function persistCloudExchange(params: {
   const path = `users/${uid}/threads/${thread.id}/messages`;
 
   try {
-    const batch = writeBatch(db);
     const threadRef = doc(db, 'users', uid, 'threads', thread.id);
 
+    // Ensure parent thread document exists on the server BEFORE writing messages
+    // so Firestore security rules' `exists(.../threads/$(threadId))` check passes.
     if (ensureThreadCreated) {
-      batch.set(threadRef, {
-        id: thread.id,
-        ownerId: uid,
-        title: thread.title.slice(0, 160),
-        wrapId: thread.wrapId,
-        mode: thread.mode,
-        pinned: Boolean(thread.pinned),
-        messageCount: thread.messages.length,
-        lastMessagePreview: assistantMsg.text.slice(0, 240),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
+      const existingSnap = await getDoc(threadRef);
+      if (existingSnap.exists()) {
+        await updateDoc(threadRef, {
+          title: thread.title.slice(0, 160),
+          wrapId: thread.wrapId,
+          mode: thread.mode,
+          pinned: Boolean(thread.pinned),
+          messageCount: thread.messages.length,
+          lastMessagePreview: assistantMsg.text.slice(0, 240),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await setDoc(threadRef, {
+          id: thread.id,
+          ownerId: uid,
+          title: thread.title.slice(0, 160),
+          wrapId: thread.wrapId,
+          mode: thread.mode,
+          pinned: Boolean(thread.pinned),
+          messageCount: thread.messages.length,
+          lastMessagePreview: assistantMsg.text.slice(0, 240),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    const batch = writeBatch(db);
+    if (!ensureThreadCreated) {
       batch.update(threadRef, {
         title: thread.title.slice(0, 160),
         wrapId: thread.wrapId,

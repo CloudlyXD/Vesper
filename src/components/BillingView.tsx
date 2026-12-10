@@ -113,7 +113,7 @@ export function BillingView({
         : 'bg-[#6D28D9] dark:bg-[#A78BFA]';
 
   return (
-    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-24 md:pb-10">
+    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
       <div className="max-w-5xl mx-auto space-y-7">
         {/* Header + Billing Cadence Toggle */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">

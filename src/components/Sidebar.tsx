@@ -1,24 +1,35 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
-import { CreditCard, LogOut, Pin, Plus, Search, Trash2, X } from 'lucide-react';
-import type { ChatThread, UserProfile, WrapPersona } from '../types';
-import { getPlanById, getUsageStatus } from '../utils/billing';
+import {
+  Layers,
+  LogOut,
+  MessageSquare,
+  Pin,
+  Plus,
+  Search,
+  Settings as SettingsIcon,
+  Sliders,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type { ChatThread, TabId, UserProfile, WrapPersona } from '../types';
 import { filterThreads } from '../utils/wraps';
 import { VesperChatsMark, WrapIcon } from './WrapIcon';
-import type { GuestQuotaStatus } from '../lib/guestFingerprint';
 
 interface SidebarProps {
   threads: ChatThread[];
   activeThreadId: string;
+  activeTab: TabId;
   wraps: WrapPersona[];
   profile: UserProfile | null;
   isSignedIn: boolean;
-  guestQuota?: GuestQuotaStatus;
+  authReady: boolean;
+  onSelectTab: (tab: TabId) => void;
   onSelectThread: (threadId: string) => void;
   onNewThread: () => void;
   onTogglePin: (threadId: string) => void;
   onDeleteThread: (threadId: string) => void;
-  onOpenBilling: () => void;
+  onOpenSettings: () => void;
   onRequireSignIn: (reason?: string) => void;
   onSignOut: () => Promise<void>;
   mobileOpen: boolean;
@@ -29,15 +40,17 @@ interface SidebarProps {
 export function Sidebar({
   threads,
   activeThreadId,
+  activeTab,
   wraps,
   profile,
   isSignedIn,
-  guestQuota,
+  authReady,
+  onSelectTab,
   onSelectThread,
   onNewThread,
   onTogglePin,
   onDeleteThread,
-  onOpenBilling,
+  onOpenSettings,
   onRequireSignIn,
   onSignOut,
   mobileOpen,
@@ -45,7 +58,11 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
-  const filtered = filterThreads(threads, search);
+  // Only threads with real content belong in sidebar history; empty New Chat drafts stay hidden
+  const savedThreads = threads.filter(
+    (t) => t.messages.length > 0 || (t.messageCount ?? 0) > 0,
+  );
+  const filtered = filterThreads(savedThreads, search);
   const drawerX = useMotionValue(0);
   const touchSwipeRef = useRef<{ x: number; y: number; startedAt: number; locking: 'none' | 'x' | 'y' } | null>(null);
 
@@ -57,12 +74,6 @@ export function Sidebar({
 
   const getWrap = (wrapId: string) =>
     wraps.find((w) => w.id === wrapId) ?? wraps[0];
-
-  const activePlan = getPlanById(profile?.planId ?? 'starter');
-  const usage = getUsageStatus(
-    profile?.messagesUsed ?? 0,
-    profile?.messageQuota ?? activePlan.messageQuota,
-  );
 
   const sidebarBody = (
     <div className="flex flex-col h-full ios-glass-sidebar">
@@ -98,6 +109,44 @@ export function Sidebar({
           </div>
         </div>
 
+        {/* Mobile Workspace Mode Switcher (replaces bottom dock cleanly) */}
+        <div
+          role="tablist"
+          aria-label="Workspace sections"
+          className="md:hidden grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#E8E3F4]/70 dark:bg-white/[0.06] border border-white/60 dark:border-white/[0.07]"
+        >
+          {(
+            [
+              { id: 'chat', label: 'Chat', icon: MessageSquare },
+              { id: 'wraps', label: 'Wraps', icon: Layers },
+              { id: 'studio', label: 'Studio', icon: Sliders },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  onSelectTab(item.id);
+                  onCloseMobile();
+                }}
+                className={`flex items-center justify-center gap-1.5 py-2 min-h-[36px] rounded-xl text-xs font-medium transition-all active:scale-[0.97] ${
+                  active
+                    ? 'bg-white dark:bg-[#231D3A] text-[#5B21B6] dark:text-[#DDD6FE] shadow-[0_2px_8px_rgba(36,18,82,0.08)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.35)]'
+                    : 'text-[#5E5773] dark:text-[#A39CB9] hover:text-[#14111E] dark:hover:text-white'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         <label className="relative block">
           <span className="sr-only">Search threads</span>
           <Search
@@ -118,7 +167,7 @@ export function Sidebar({
         {filtered.length === 0 ? (
           <div className="px-3 py-8 text-center">
             <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-              No matching conversations
+              {search.trim() ? 'No matching conversations' : 'No conversations yet'}
             </p>
           </div>
         ) : (
@@ -160,7 +209,7 @@ export function Sidebar({
                       {thread.title}
                     </span>
                     <span className="block text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5 tabular-nums">
-                      {wrap.name} · {thread.messages.length} msg
+                      {wrap.name} · {thread.messages.length > 0 ? thread.messages.length : (thread.messageCount ?? 0)} msg
                     </span>
                   </span>
                 </button>
@@ -196,95 +245,98 @@ export function Sidebar({
         )}
       </div>
 
-      {/* Account & Plan Footer */}
+      {/* Clean Account Footer */}
       <div className="p-3 border-t border-black/[0.05] dark:border-white/[0.07]">
         {isSignedIn && profile ? (
-          <div className="p-3 rounded-2xl bg-white/70 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.08] space-y-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {profile.photoURL ? (
-                <img
-                  src={profile.photoURL}
-                  alt={profile.displayName}
-                  referrerPolicy="no-referrer"
-                  className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/80 dark:border-white/15"
-                />
-              ) : (
-                <div className="w-8 h-8 rounded-full ios-plum-button text-white text-xs font-semibold flex items-center justify-center shrink-0">
-                  {profile.displayName.slice(0, 1).toUpperCase()}
-                </div>
-              )}
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-[#14111E] dark:text-[#F4F2FA] truncate">
-                  {profile.displayName}
-                </p>
-                <p className="text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate tabular-nums">
-                  {activePlan.name} · {profile.messagesUsed}/{profile.messageQuota}
-                </p>
+          <div className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-white/75 dark:bg-white/[0.055] border border-white/80 dark:border-white/[0.08] shadow-[0_2px_10px_rgba(36,18,82,0.04)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.28)]">
+            {profile.photoURL ? (
+              <img
+                src={profile.photoURL}
+                alt={profile.displayName}
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-full object-cover shrink-0 border border-white/80 dark:border-white/15"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-full ios-plum-button text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                {profile.displayName.slice(0, 1).toUpperCase()}
               </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="text-[13px] font-semibold text-[#14111E] dark:text-[#F4F2FA] truncate leading-tight">
+                {profile.displayName}
+              </p>
+              <p className="text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5 leading-tight">
+                {profile.email}
+              </p>
+            </div>
+            <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSettings();
+                  onCloseMobile();
+                }}
+                aria-label="Settings"
+                title="Settings"
+                className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl transition-colors ${
+                  activeTab === 'settings'
+                    ? 'bg-[#6D28D9]/14 text-[#6D28D9] dark:text-[#DDD6FE]'
+                    : 'text-[#645E78] dark:text-[#9E97B5] hover:text-[#14111E] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                }`}
+              >
+                <SettingsIcon className="w-4 h-4" aria-hidden="true" />
+              </button>
               <button
                 type="button"
                 onClick={() => void onSignOut()}
                 aria-label="Sign out"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#645E78] dark:text-[#9E97B5] hover:text-[#14111E] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07] shrink-0"
+                title="Sign out"
+                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#645E78] dark:text-[#9E97B5] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
               >
-                <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                <LogOut className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
-
-            <div className="h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${usage.state === 'limit'
-                  ? 'bg-rose-500'
-                  : usage.state === 'warning'
-                    ? 'bg-amber-500'
-                    : 'bg-[#6D28D9] dark:bg-[#A78BFA]'
-                  }`}
-                style={{ width: `${usage.percent}%` }}
-              />
+          </div>
+        ) : !authReady || isSignedIn ? (
+          <div className="flex items-center gap-2.5 p-2.5 rounded-2xl bg-white/70 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.08] animate-pulse">
+            <div className="w-9 h-9 rounded-full bg-black/[0.06] dark:bg-white/[0.08] shrink-0" />
+            <div className="flex-1 space-y-1.5">
+              <div className="h-3 w-24 rounded bg-black/[0.06] dark:bg-white/[0.08]" />
+              <div className="h-2.5 w-32 rounded bg-black/[0.04] dark:bg-white/[0.06]" />
             </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                onOpenBilling();
-                onCloseMobile();
-              }}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[34px] rounded-xl text-[11px] font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/16 dark:hover:bg-[#8B5CF6]/28 transition-colors"
-            >
-              <CreditCard className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>{activePlan.id === 'starter' ? 'Upgrade Plan' : 'Manage Billing'}</span>
-            </button>
           </div>
         ) : (
-          <div className="p-3 rounded-2xl bg-white/70 dark:bg-white/[0.05] border border-white/80 dark:border-white/[0.08] space-y-2.5">
-            <div>
-              <p className="text-xs font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                Incognito Chat (Text Only)
-              </p>
-              <p className="text-[11px] text-[#645E78] dark:text-[#9E97B5] tabular-nums">
-                {guestQuota
-                  ? `${guestQuota.remaining}/${guestQuota.limit} free messages left (24h)`
-                  : '10 free text messages / 24h'}
-              </p>
-            </div>
-            {guestQuota && (
-              <div className="h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-                <div
-                  className={`h-full rounded-full transition-all duration-300 ${
-                    guestQuota.remaining === 0
-                      ? 'bg-rose-500'
-                      : guestQuota.remaining <= 2
-                        ? 'bg-amber-500'
-                        : 'bg-[#6D28D9] dark:bg-[#A78BFA]'
-                  }`}
-                  style={{ width: `${Math.min(100, (guestQuota.used / guestQuota.limit) * 100)}%` }}
-                />
+          <div className="p-2.5 rounded-2xl bg-white/75 dark:bg-white/[0.055] border border-white/80 dark:border-white/[0.08] shadow-[0_2px_10px_rgba(36,18,82,0.04)] dark:shadow-[0_4px_16px_rgba(0,0,0,0.28)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2 px-0.5">
+              <div className="min-w-0">
+                <p className="text-[13px] font-semibold text-[#14111E] dark:text-[#F4F2FA] truncate leading-tight">
+                  Guest
+                </p>
+                <p className="text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5 leading-tight">
+                  Sign in to sync your chats
+                </p>
               </div>
-            )}
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenSettings();
+                  onCloseMobile();
+                }}
+                aria-label="Settings"
+                title="Settings"
+                className={`min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl transition-colors shrink-0 ${
+                  activeTab === 'settings'
+                    ? 'bg-[#6D28D9]/14 text-[#6D28D9] dark:text-[#DDD6FE]'
+                    : 'text-[#645E78] dark:text-[#9E97B5] hover:text-[#14111E] dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.07]'
+                }`}
+              >
+                <SettingsIcon className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => {
-                onRequireSignIn('Sign in with Google for 50 free messages/mo, image uploads, and cloud sync.');
+                onRequireSignIn('Sign in with Google to sync chats, custom wraps, and image uploads.');
                 onCloseMobile();
               }}
               className="w-full px-3 py-2 min-h-[38px] rounded-xl text-xs font-semibold ios-plum-button text-white transition-all active:scale-[0.98]"
