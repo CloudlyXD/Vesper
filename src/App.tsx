@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
+  Clapperboard,
   CreditCard,
-  Layers,
   MessageSquare,
   Plus,
   Settings as SettingsIcon,
-  Sliders,
 } from 'lucide-react';
 import { SidebarSlideIcon } from './components/WrapIcon';
 import type {
@@ -14,8 +14,10 @@ import type {
   ChatMessage,
   ChatThread,
   MessageAttachment,
+  PersonalizationPrefs,
   PlanId,
   ReasoningMode,
+  RoleplayStory,
   TabId,
   WrapPersona,
 } from './types';
@@ -25,23 +27,26 @@ import {
   appendMessageToThread,
   createThread,
 } from './utils/wraps';
+import {
+  CURATED_RP_STORIES,
+  DEFAULT_PERSONALIZATION,
+  buildGeneralChatInstruction,
+  buildRoleplayInstruction,
+  isRoleplayThreadId,
+} from './data/modelsAndStories';
 import { canCreateCustomWrap, canSendMessage, canUseReasoningMode } from './utils/billing';
 import { useAuth } from './contexts/AuthContext';
 import {
-  createCloudWrap,
   deleteCloudThread,
-  deleteCloudWrap,
   ensureUserAccount,
   fetchUserInvoices,
   persistCloudExchange,
   subscribeThreadMessages,
   subscribeUserAccount,
   subscribeUserThreads,
-  subscribeUserWraps,
   updateCloudPlanWithInvoice,
   updateCloudSettings,
   updateCloudThreadMeta,
-  updateCloudWrap,
 } from './lib/cloudStore';
 import { AuthSheet } from './components/AuthSheet';
 import {
@@ -51,10 +56,15 @@ import {
 } from './lib/guestFingerprint';
 import { BillingView } from './components/BillingView';
 import { ChatView } from './components/ChatView';
+import { RoleplayView } from './components/RoleplayView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
-import { StudioView } from './components/StudioView';
-import { WrapsView } from './components/WrapsView';
+
+/**
+ * /redorp — EXPERIMENTAL ISOLATED ROLEPLAY MODE
+ * Flip `HIDE_SIDEBAR_ON_ROLEPLAY = false` to restore the sidebar trigger & drawer in Roleplay.
+ */
+const HIDE_SIDEBAR_ON_ROLEPLAY = true;
 
 const STORAGE_KEYS = {
   threads: 'vesper.threads.v1',
@@ -62,6 +72,8 @@ const STORAGE_KEYS = {
   cloudThreadsCache: 'vesper.cloudThreads.v1',
   lastUid: 'vesper.lastUid.v1',
   wraps: 'vesper.wraps.v1',
+  rpCharacters: 'vesper.rpCharacters.v1',
+  personalization: 'vesper.personalization.v1',
   settings: 'vesper.settings.v1',
   theme: 'vesper.theme.v1',
   activeThreadId: 'vesper.activeThread.v1',
@@ -101,12 +113,13 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() =>
     loadJson<AppSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
   );
-  const [wraps, setWraps] = useState<WrapPersona[]>(() => {
-    const saved = loadJson<WrapPersona[] | null>(STORAGE_KEYS.wraps, null);
-    if (!saved) return DEFAULT_WRAPS;
-    const custom = saved.filter((w) => w.isCustom);
-    return [...custom, ...DEFAULT_WRAPS];
-  });
+  const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() =>
+    loadJson<PersonalizationPrefs>(STORAGE_KEYS.personalization, DEFAULT_PERSONALIZATION),
+  );
+  const [customCharacters, setCustomCharacters] = useState<RoleplayStory[]>(() =>
+    loadJson<RoleplayStory[]>(STORAGE_KEYS.rpCharacters, []),
+  );
+  const [wraps] = useState<WrapPersona[]>(DEFAULT_WRAPS);
   const [threads, setThreads] = useState<ChatThread[]>(() => {
     try {
       const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
@@ -125,24 +138,9 @@ export default function App() {
     const saved = loadJson<ChatThread[] | null>(STORAGE_KEYS.incognitoThreads, null);
     return saved && saved.length > 0 ? [createGuestBlankThread(), ...saved] : [createGuestBlankThread()];
   });
-  const [activeThreadId, setActiveThreadId] = useState<string>(() => {
-    try {
-      const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
-      if (lastUid) {
-        const savedAccountId = window.localStorage.getItem(
-          `${STORAGE_KEYS.activeThreadId}:${lastUid}`,
-        );
-        if (savedAccountId === '__new__') return '';
-        if (savedAccountId) return savedAccountId;
-      }
-    } catch {
-      // Ignore storage errors
-    }
-    const savedId = window.localStorage.getItem(STORAGE_KEYS.activeThreadId);
-    if (savedId === '__new__') return '';
-    return savedId || '';
-  });
+  const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<TabId>('chat');
+  const [activeRpThreadId, setActiveRpThreadId] = useState<string | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
@@ -164,7 +162,26 @@ export default function App() {
   const activeThreadIdRef = useRef(activeThreadId);
   activeThreadIdRef.current = activeThreadId;
 
-  const activeThread = threads.find((t) => t.id === activeThreadId) ?? threads[0];
+  const isRoleplayThread = (t: ChatThread) =>
+    t.kind === 'roleplay' || isRoleplayThreadId(t.wrapId) || Boolean(t.storyId);
+  const generalThreads = threads.filter((t) => !isRoleplayThread(t));
+  const rpThreads = threads.filter(
+    (t) => isRoleplayThread(t) && (t.messages.length > 0 || (t.messageCount ?? 0) > 0),
+  );
+  const fallbackGeneralRef = useRef<ChatThread | null>(null);
+  if (!fallbackGeneralRef.current) {
+    fallbackGeneralRef.current = createGuestBlankThread();
+  }
+  const activeThread =
+    generalThreads.find((t) => t.id === activeThreadId) ??
+    generalThreads[0] ??
+    fallbackGeneralRef.current;
+  const activeRpThread =
+    activeRpThreadId ? threads.find((t) => t.id === activeRpThreadId) ?? null : null;
+  const visibleThread =
+    activeTab === 'roleplay' && activeRpThread ? activeRpThread : activeThread;
+  const visibleThreadIdRef = useRef(visibleThread?.id ?? '');
+  visibleThreadIdRef.current = visibleThread?.id ?? '';
 
   useEffect(() => {
     if (activeThread && activeThread.id !== activeThreadId) {
@@ -209,13 +226,20 @@ export default function App() {
   }, [threads, user]);
 
   useEffect(() => {
-    if (user) return;
     try {
-      window.localStorage.setItem(STORAGE_KEYS.wraps, JSON.stringify(wraps));
+      window.localStorage.setItem(STORAGE_KEYS.personalization, JSON.stringify(personalization));
     } catch {
       // Ignore quota errors
     }
-  }, [wraps, user]);
+  }, [personalization]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.rpCharacters, JSON.stringify(customCharacters));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [customCharacters]);
 
   // Sync server-enforced guest quota (10 text messages / 24h) when signed out
   useEffect(() => {
@@ -319,14 +343,6 @@ export default function App() {
                 }
                 return Array.from(byId.values()).sort((a, b) => b.updatedAt - a.updatedAt);
               });
-              if (
-                !userInteractedThreadRef.current &&
-                savedAccountThreadId &&
-                savedAccountThreadId !== '__new__' &&
-                serverThreads.some((t) => t.id === savedAccountThreadId)
-              ) {
-                setActiveThreadId(savedAccountThreadId);
-              }
             })
             .catch(() => {
               // Ignore transient server fetch error
@@ -361,17 +377,6 @@ export default function App() {
               setSettings(next.settings);
             },
             (err) => console.error('Account sync error:', err),
-          ),
-        );
-
-        unsubs.push(
-          subscribeUserWraps(
-            user.uid,
-            (cloudWraps) => {
-              if (cancelled) return;
-              setWraps([...cloudWraps, ...DEFAULT_WRAPS]);
-            },
-            (err) => console.error('Wraps sync error:', err),
           ),
         );
 
@@ -422,14 +427,6 @@ export default function App() {
 
               if (!initialThreadsHandled) {
                 initialThreadsHandled = true;
-                if (
-                  !userInteractedThreadRef.current &&
-                  savedAccountThreadId &&
-                  savedAccountThreadId !== '__new__' &&
-                  cloudThreads.some((t) => t.id === savedAccountThreadId)
-                ) {
-                  setActiveThreadId(savedAccountThreadId);
-                }
                 setLoadingCloud(false);
               }
             },
@@ -455,19 +452,19 @@ export default function App() {
     };
   }, [user, setProfile, setInvoices]);
 
-  // Real-time message sync for the active cloud thread
+  // Real-time message sync for whichever thread (general or roleplay) is currently open
   useEffect(() => {
-    if (!user || !activeThread?.id) {
+    if (!user || !visibleThread?.id) {
       return;
     }
 
-    const threadId = activeThread.id;
+    const threadId = visibleThread.id;
     if (!syncedThreadIdsRef.current.has(threadId)) {
       return;
     }
 
     let cancelled = false;
-    if (activeThread.messagesLoaded === false) {
+    if (visibleThread.messagesLoaded === false) {
       setLoadingMessages(true);
     }
 
@@ -498,9 +495,12 @@ export default function App() {
       cancelled = true;
       unsub();
     };
-  }, [user, activeThread?.id]);
+  }, [user, visibleThread?.id]);
 
-  const activeWrap = wraps.find((w) => w.id === activeThread?.wrapId) ?? wraps[0];
+  const allStories: RoleplayStory[] = [...customCharacters, ...CURATED_RP_STORIES];
+  const activeWrap = wraps[0] ?? DEFAULT_WRAPS[0];
+  const activeStory =
+    allStories.find((s) => s.id === (activeThread?.storyId ?? activeThread?.wrapId)) ?? null;
   const activePlanId: PlanId = profile?.planId ?? 'starter';
   const messagesUsed = profile?.messagesUsed ?? 0;
   const messageQuota = profile?.messageQuota ?? 50;
@@ -523,7 +523,6 @@ export default function App() {
       // Ignore storage errors
     }
     const blank = createGuestBlankThread();
-    setWraps(DEFAULT_WRAPS);
     setThreads([blank]);
     setActiveThreadId(blank.id);
     setSettings(DEFAULT_SETTINGS);
@@ -538,7 +537,7 @@ export default function App() {
       ? desiredMode
       : 'balanced';
 
-    const existingDraft = threads.find(
+    const existingDraft = generalThreads.find(
       (t) => t.messages.length === 0 && (t.messageCount ?? 0) === 0,
     );
 
@@ -608,14 +607,18 @@ export default function App() {
 
     setThreads((prev) => {
       const remaining = prev.filter((t) => t.id !== threadId);
-      if (remaining.length === 0) {
-        const fresh = createThread(wraps[0], settings.defaultMode);
+      const remainingGeneral = remaining.filter((t) => !isRoleplayThread(t));
+      if (activeRpThreadId === threadId) {
+        setActiveRpThreadId(null);
+      }
+      if (remainingGeneral.length === 0) {
+        const fresh = createThread(DEFAULT_WRAPS[0], settings.defaultMode);
         fresh.messagesLoaded = true;
         setActiveThreadId(fresh.id);
-        return [fresh];
+        return [fresh, ...remaining];
       }
       if (activeThreadId === threadId) {
-        setActiveThreadId(remaining[0].id);
+        setActiveThreadId(remainingGeneral[0].id);
       }
       return remaining;
     });
@@ -637,7 +640,8 @@ export default function App() {
   };
 
   const handleChangeThreadMode = (mode: ReasoningMode) => {
-    if (!activeThread) return;
+    const target = visibleThread;
+    if (!target) return;
     if (!canUseReasoningMode(activePlanId, mode)) {
       setActiveTab('billing');
       return;
@@ -645,12 +649,12 @@ export default function App() {
     let updated: ChatThread | undefined;
     setThreads((prev) =>
       prev.map((t) => {
-        if (t.id !== activeThread.id) return t;
+        if (t.id !== target.id) return t;
         updated = { ...t, mode };
         return updated;
       }),
     );
-    if (user && updated && syncedThreadIdsRef.current.has(activeThread.id)) {
+    if (user && updated && syncedThreadIdsRef.current.has(target.id)) {
       void updateCloudThreadMeta(user.uid, updated);
     }
   };
@@ -727,13 +731,25 @@ export default function App() {
         signal: controller.signal,
         body: JSON.stringify({
           messages: payloadMessages,
-          systemInstruction: targetWrap.systemInstruction,
+          systemInstruction: (() => {
+            const story = allStories.find(
+              (s) => s.id === (threadWithUser.storyId ?? threadWithUser.wrapId),
+            );
+            return story
+              ? buildRoleplayInstruction(story, personalization)
+              : buildGeneralChatInstruction(personalization);
+          })(),
           mode: threadWithUser.mode,
           stream: settings.streamResponses,
           threadId: threadWithUser.id,
           threadTitle: threadWithUser.title,
-          wrapId: targetWrap.id,
-          wrapName: targetWrap.name,
+          wrapId: threadWithUser.wrapId,
+          wrapName: (() => {
+            const story = allStories.find(
+              (s) => s.id === (threadWithUser.storyId ?? threadWithUser.wrapId),
+            );
+            return story ? story.characterName : 'Veloris';
+          })(),
         }),
       });
 
@@ -1026,12 +1042,12 @@ export default function App() {
   };
 
   const handleSendMessage = (text: string, attachment?: MessageAttachment) => {
-    if (!activeThread || !activeWrap) return;
-    sendToThread(activeThread, activeWrap, text, attachment);
+    if (!visibleThread || !activeWrap) return;
+    sendToThread(visibleThread, activeWrap, text, attachment);
   };
 
   const handleRegenerateLast = () => {
-    if (!activeThread || isStreaming) return;
+    if (!visibleThread || isStreaming) return;
     userInteractedThreadRef.current = true;
     if (!user) {
       openSignInPrompt('Sign in with Google to regenerate responses.');
@@ -1042,12 +1058,12 @@ export default function App() {
       return;
     }
 
-    const lastIdx = activeThread.messages.length - 1;
-    const lastMsg = activeThread.messages[lastIdx];
+    const lastIdx = visibleThread.messages.length - 1;
+    const lastMsg = visibleThread.messages[lastIdx];
     const baseMessages =
       lastMsg && lastMsg.role === 'assistant'
-        ? activeThread.messages.slice(0, lastIdx)
-        : activeThread.messages;
+        ? visibleThread.messages.slice(0, lastIdx)
+        : visibleThread.messages;
     if (baseMessages.length === 0) return;
 
     const assistantMsgId = `msg-a-${Date.now()}`;
@@ -1056,15 +1072,15 @@ export default function App() {
       role: 'assistant',
       text: '',
       createdAt: Date.now(),
-      mode: activeThread.mode,
+      mode: visibleThread.mode,
     };
 
     const threadForApi: ChatThread = {
-      ...activeThread,
+      ...visibleThread,
       messages: baseMessages,
     };
     const updatedThread: ChatThread = {
-      ...activeThread,
+      ...visibleThread,
       messages: [...baseMessages, assistantPlaceholder],
       updatedAt: Date.now(),
     };
@@ -1078,7 +1094,7 @@ export default function App() {
   const handleStopStreaming = () => {
     abortRef.current?.abort();
     setIsStreaming(false);
-    const targetId = activeThreadIdRef.current;
+    const targetId = visibleThreadIdRef.current || activeThreadIdRef.current;
     if (!targetId) return;
     setThreads((prev) =>
       prev.map((t) => {
@@ -1100,55 +1116,56 @@ export default function App() {
     );
   };
 
-  const handleRunTemplateInChat = (wrapId: string, prompt: string) => {
+  const handleStartRoleplayStory = (story: RoleplayStory) => {
     userInteractedThreadRef.current = true;
-    if (!user) {
-      openSignInPrompt('Sign in with Google to launch Prompt Studio runs.');
-      return;
-    }
-    const targetWrap = wraps.find((w) => w.id === wrapId) ?? wraps[0];
+    const now = Date.now();
     const safeMode: ReasoningMode = canUseReasoningMode(activePlanId, settings.defaultMode)
       ? settings.defaultMode
       : 'balanced';
-    const fresh = createThread(targetWrap, safeMode);
-    fresh.messagesLoaded = true;
-    setActiveThreadId(fresh.id);
-    setActiveTab('chat');
-    sendToThread(fresh, targetWrap, prompt);
+    const openingMsg: ChatMessage = {
+      id: `msg-rp-open-${now}`,
+      role: 'assistant',
+      text: story.openingScene,
+      createdAt: now,
+      mode: safeMode,
+    };
+    const rpThread: ChatThread = {
+      id: `thread-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      title: story.title,
+      wrapId: story.id,
+      kind: 'roleplay',
+      storyId: story.id,
+      mode: safeMode,
+      messages: [openingMsg],
+      createdAt: now,
+      updatedAt: now,
+      pinned: false,
+      messagesLoaded: true,
+    };
+    setThreads((prev) => [
+      rpThread,
+      ...prev.filter(
+        (t) => isRoleplayThread(t) || t.messages.length > 0 || (t.messageCount ?? 0) > 0,
+      ),
+    ]);
+    setActiveRpThreadId(rpThread.id);
+    setActiveTab('roleplay');
   };
 
-  const handleCreateWrap = (wrap: WrapPersona) => {
-    const customCount = wraps.filter((w) => w.isCustom).length;
-    if (!canCreateCustomWrap(activePlanId, customCount)) {
+  const handleCreateCharacter = (character: RoleplayStory) => {
+    if (!canCreateCustomWrap(activePlanId, customCharacters.length)) {
       setActiveTab('billing');
       return;
     }
-    setWraps((prev) => [wrap, ...prev]);
-    if (user) {
-      void createCloudWrap(user.uid, wrap);
-    }
+    setCustomCharacters((prev) => [character, ...prev]);
   };
 
-  const handleTogglePinWrap = (wrapId: string) => {
-    let updatedCustom: WrapPersona | undefined;
-    setWraps((prev) =>
-      prev.map((w) => {
-        if (w.id !== wrapId) return w;
-        const next = { ...w, pinned: !w.pinned };
-        if (next.isCustom) updatedCustom = next;
-        return next;
-      }),
-    );
-    if (user && updatedCustom) {
-      void updateCloudWrap(user.uid, updatedCustom);
-    }
+  const handleDeleteCharacter = (characterId: string) => {
+    setCustomCharacters((prev) => prev.filter((c) => c.id !== characterId));
   };
 
-  const handleDeleteWrap = (wrapId: string) => {
-    setWraps((prev) => prev.filter((w) => w.id !== wrapId));
-    if (user) {
-      void deleteCloudWrap(user.uid, wrapId);
-    }
+  const handleUpdatePersonalization = (partial: Partial<PersonalizationPrefs>) => {
+    setPersonalization((prev) => ({ ...prev, ...partial }));
   };
 
   const handleUpdateSettings = (partial: Partial<AppSettings>) => {
@@ -1163,10 +1180,11 @@ export default function App() {
 
   const handleResetWorkspace = () => {
     const blank = createGuestBlankThread();
-    setWraps(DEFAULT_WRAPS);
     setThreads([blank]);
     setActiveThreadId(blank.id);
     setSettings(DEFAULT_SETTINGS);
+    setPersonalization(DEFAULT_PERSONALIZATION);
+    setCustomCharacters([]);
   };
 
   const handleConfirmPlanChange = async (planId: PlanId, billingCycle: BillingCycle) => {
@@ -1196,7 +1214,6 @@ export default function App() {
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
-  const edgeSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     const vv = window.visualViewport;
@@ -1222,8 +1239,7 @@ export default function App() {
 
   const navItems: Array<{ id: TabId; label: string; icon: typeof MessageSquare }> = [
     { id: 'chat', label: 'Chat', icon: MessageSquare },
-    { id: 'wraps', label: 'Wraps', icon: Layers },
-    { id: 'studio', label: 'Studio', icon: Sliders },
+    { id: 'roleplay', label: 'Roleplay', icon: Clapperboard },
     { id: 'billing', label: 'Billing', icon: CreditCard },
     { id: 'settings', label: 'Settings', icon: SettingsIcon },
   ];
@@ -1251,28 +1267,30 @@ export default function App() {
       <header className="absolute md:relative top-2.5 md:top-auto inset-x-3 md:inset-x-auto shrink-0 h-12 md:h-14 flex items-center justify-between gap-4 md:gap-8 px-4 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] md:shadow-none z-30">
         {/* Zone 1: Brand Title + Drawer Trigger */}
         <div className="flex items-center gap-2 min-w-0">
-          <button
-            type="button"
-            onClick={() => {
-              if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-                if (activeTab !== 'chat') {
-                  setActiveTab('chat');
-                  setDesktopSidebarOpen(true);
+          {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') && (
+            <button
+              type="button"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
+                  if (activeTab !== 'chat') {
+                    setActiveTab('chat');
+                    setDesktopSidebarOpen(true);
+                  } else {
+                    setDesktopSidebarOpen((prev) => !prev);
+                  }
                 } else {
-                  setDesktopSidebarOpen((prev) => !prev);
+                  setMobileDrawerOpen(true);
                 }
-              } else {
-                setMobileDrawerOpen(true);
-              }
-            }}
-            aria-label="Toggle navigation and conversations drawer"
-            title="Toggle sidebar"
-            className={`min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0 ${
-              activeTab === 'chat' ? '' : 'lg:hidden'
-            }`}
-          >
-            <SidebarSlideIcon className="w-5 h-5" />
-          </button>
+              }}
+              aria-label="Toggle navigation and conversations drawer"
+              title="Toggle sidebar"
+              className={`min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0 ${
+                activeTab === 'chat' ? '' : 'lg:hidden'
+              }`}
+            >
+              <SidebarSlideIcon className="w-5 h-5" />
+            </button>
+          )}
           <div className="flex items-baseline gap-1.5 min-w-0">
             <button
               type="button"
@@ -1302,12 +1320,17 @@ export default function App() {
                 key={item.id}
                 type="button"
                 onClick={() => setActiveTab(item.id)}
-                className={`relative py-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#6D28D9] ${active
+                className={`relative inline-flex items-center gap-1.5 py-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#6D28D9] ${active
                   ? 'text-[#6D28D9] dark:text-[#C4B5FD]'
                   : 'text-[#5E5773] dark:text-[#A39CB9] hover:text-[#14111E] dark:hover:text-[#F4F2FA]'
                   }`}
               >
-                {item.label}
+                <span>{item.label}</span>
+                {item.id === 'roleplay' && (
+                  <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider leading-none bg-amber-500/14 text-amber-800 border border-amber-600/25 dark:bg-amber-400/16 dark:text-amber-300 dark:border-amber-400/30">
+                    Beta
+                  </span>
+                )}
                 {active && (
                   <span
                     aria-hidden="true"
@@ -1321,66 +1344,58 @@ export default function App() {
 
         {/* Zone 3: Single Primary Action */}
         <div className="shrink-0">
-          <button
-            type="button"
-            onClick={() => handleNewThread()}
-            className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium ios-plum-button text-white transition-all whitespace-nowrap shrink-0 active:scale-[0.97]"
-          >
-            <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-            <span>New Chat</span>
-          </button>
+          {activeTab === 'settings' ||
+          activeTab === 'billing' ||
+          (HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') ? (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveRpThreadId(null);
+                handleNewThread();
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] transition-transform whitespace-nowrap shrink-0 active:scale-[0.97]"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+              <span>Back to Chat</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleNewThread()}
+              className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium ios-plum-button text-white transition-all whitespace-nowrap shrink-0 active:scale-[0.97]"
+            >
+              <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+              <span>New Chat</span>
+            </button>
+          )}
         </div>
       </header>
 
       {/* Main Workspace */}
-      <main
-        onTouchStart={(e) => {
-          if (mobileDrawerOpen) return;
-          const t = e.touches[0];
-          if (!t) return;
-          if (t.clientX <= window.innerWidth * 0.6) {
-            edgeSwipeStartRef.current = { x: t.clientX, y: t.clientY };
-          } else {
-            edgeSwipeStartRef.current = null;
-          }
-        }}
-        onTouchMove={(e) => {
-          const start = edgeSwipeStartRef.current;
-          const t = e.touches[0];
-          if (!start || !t) return;
-          const dx = t.clientX - start.x;
-          const dy = t.clientY - start.y;
-          if (dx > 52 && Math.abs(dx) > Math.abs(dy) * 1.5) {
-            edgeSwipeStartRef.current = null;
-            setMobileDrawerOpen(true);
-          } else if (Math.abs(dy) > 28 && Math.abs(dy) > Math.abs(dx)) {
-            edgeSwipeStartRef.current = null;
-          }
-        }}
-        onTouchEnd={() => {
-          edgeSwipeStartRef.current = null;
-        }}
-        onTouchCancel={() => {
-          edgeSwipeStartRef.current = null;
-        }}
-        className="relative flex-1 min-h-0 flex overflow-hidden"
-      >
-        {activeThread && (
+      <main className="relative flex-1 min-h-0 flex overflow-hidden">
+        {activeThread && !(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') && (
           <Sidebar
-            threads={threads}
+            threads={generalThreads}
             activeThreadId={activeThread.id}
             activeTab={activeTab}
-            wraps={wraps}
             profile={profile}
             isSignedIn={Boolean(user)}
             authReady={authReady}
-            onSelectTab={(tab) => setActiveTab(tab)}
+            onSelectTab={(tab) => {
+              if (tab === 'roleplay') {
+                setActiveRpThreadId(null);
+              }
+              setActiveTab(tab);
+            }}
             onSelectThread={(id) => {
               userInteractedThreadRef.current = true;
               setThreads((prev) =>
                 prev.filter(
                   (t) =>
-                    t.id === id || t.messages.length > 0 || (t.messageCount ?? 0) > 0,
+                    t.id === id ||
+                    isRoleplayThread(t) ||
+                    t.messages.length > 0 ||
+                    (t.messageCount ?? 0) > 0,
                 ),
               );
               setActiveThreadId(id);
@@ -1402,8 +1417,9 @@ export default function App() {
           <div className="flex-1 min-w-0 h-full">
             <ChatView
               thread={activeThread}
-              wraps={wraps}
               activeWrap={activeWrap}
+              activeStory={null}
+              nickname={personalization.nickname}
               settings={settings}
               isStreaming={isStreaming}
               loadingMessages={loadingMessages}
@@ -1415,35 +1431,62 @@ export default function App() {
               getIdToken={getIdToken}
               onRequireSignIn={openSignInPrompt}
               onOpenBilling={() => setActiveTab('billing')}
-              onOpenWraps={() => setActiveTab('wraps')}
+              onOpenRoleplay={() => {
+                setActiveRpThreadId(null);
+                setActiveTab('roleplay');
+              }}
               onSendMessage={handleSendMessage}
               onStopStreaming={handleStopStreaming}
               onRegenerateLast={handleRegenerateLast}
-              onChangeWrap={handleChangeThreadWrap}
               onChangeMode={handleChangeThreadMode}
             />
           </div>
         )}
 
-        {activeTab === 'wraps' && (
+        {activeTab === 'roleplay' && (
           <div className="flex-1 min-w-0 h-full">
-            <WrapsView
-              wraps={wraps}
+            <RoleplayView
+              customCharacters={customCharacters}
+              rpThreads={rpThreads}
+              activeRpThread={activeRpThread}
               planId={activePlanId}
-              onStartChatWithWrap={(wrapId) => handleNewThread(wrapId)}
-              onCreateWrap={handleCreateWrap}
-              onTogglePinWrap={handleTogglePinWrap}
-              onDeleteWrap={handleDeleteWrap}
+              onStartStory={handleStartRoleplayStory}
+              onResumeRpThread={(id) => setActiveRpThreadId(id)}
+              onDeleteRpThread={handleDeleteThread}
+              onExitRpThread={() => setActiveRpThreadId(null)}
+              onCreateCharacter={handleCreateCharacter}
+              onDeleteCharacter={handleDeleteCharacter}
               onOpenBilling={() => setActiveTab('billing')}
-            />
-          </div>
-        )}
-
-        {activeTab === 'studio' && (
-          <div className="flex-1 min-w-0 h-full">
-            <StudioView
-              wraps={wraps}
-              onRunTemplateInChat={handleRunTemplateInChat}
+              renderRpChat={(rpThread) => {
+                const story =
+                  allStories.find(
+                    (s) => s.id === (rpThread.storyId ?? rpThread.wrapId),
+                  ) ?? null;
+                return (
+                  <ChatView
+                    thread={rpThread}
+                    activeWrap={activeWrap}
+                    activeStory={story}
+                    nickname={personalization.nickname}
+                    settings={settings}
+                    isStreaming={isStreaming}
+                    loadingMessages={loadingMessages}
+                    planId={activePlanId}
+                    messagesUsed={user ? messagesUsed : guestQuota.used}
+                    messageQuota={user ? messageQuota : guestQuota.limit}
+                    isSignedIn={Boolean(user)}
+                    authReady={authReady}
+                    getIdToken={getIdToken}
+                    onRequireSignIn={openSignInPrompt}
+                    onOpenBilling={() => setActiveTab('billing')}
+                    onOpenRoleplay={() => setActiveRpThreadId(null)}
+                    onSendMessage={handleSendMessage}
+                    onStopStreaming={handleStopStreaming}
+                    onRegenerateLast={handleRegenerateLast}
+                    onChangeMode={handleChangeThreadMode}
+                  />
+                );
+              }}
             />
           </div>
         )}
@@ -1453,7 +1496,7 @@ export default function App() {
             <BillingView
               profile={profile}
               invoices={invoices}
-              customWrapCount={wraps.filter((w) => w.isCustom).length}
+              customWrapCount={customCharacters.length}
               loadingCloud={loadingCloud}
               isSignedIn={Boolean(user)}
               onRequireSignIn={openSignInPrompt}
@@ -1466,6 +1509,7 @@ export default function App() {
           <div className="flex-1 min-w-0 h-full">
             <SettingsView
               settings={settings}
+              personalization={personalization}
               threads={threads}
               profile={profile}
               isSignedIn={Boolean(user)}
@@ -1473,6 +1517,7 @@ export default function App() {
               onSignOut={handleSignOut}
               onOpenBilling={() => setActiveTab('billing')}
               onUpdateSettings={handleUpdateSettings}
+              onUpdatePersonalization={handleUpdatePersonalization}
               onResetWorkspace={handleResetWorkspace}
             />
           </div>

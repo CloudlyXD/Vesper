@@ -3,6 +3,8 @@ import { ChevronRight, CreditCard, Download, LogOut, RotateCcw } from 'lucide-re
 import type {
   AppSettings,
   ChatThread,
+  ChatVibe,
+  PersonalizationPrefs,
   ReasoningMode,
   ThemePreference,
   UserProfile,
@@ -13,6 +15,7 @@ import { IosSegmentedControl } from './IosSegmentedControl';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  personalization: PersonalizationPrefs;
   threads: ChatThread[];
   profile: UserProfile | null;
   isSignedIn: boolean;
@@ -20,6 +23,7 @@ interface SettingsViewProps {
   onSignOut: () => Promise<void>;
   onOpenBilling: () => void;
   onUpdateSettings: (partial: Partial<AppSettings>) => void;
+  onUpdatePersonalization: (partial: Partial<PersonalizationPrefs>) => void;
   onResetWorkspace: () => void;
 }
 
@@ -67,6 +71,7 @@ function IosToggleRow({
 
 export function SettingsView({
   settings,
+  personalization,
   threads,
   profile,
   isSignedIn,
@@ -74,11 +79,15 @@ export function SettingsView({
   onSignOut,
   onOpenBilling,
   onUpdateSettings,
+  onUpdatePersonalization,
   onResetWorkspace,
 }: SettingsViewProps) {
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const activePlan = getPlanById(profile?.planId ?? 'starter');
+  const savedThreadsCount = threads.filter(
+    (t) => t.messages.length > 0 || (t.messageCount ?? 0) > 0,
+  ).length;
 
   const handleExport = () => {
     const payload = JSON.stringify({ exportedAt: new Date().toISOString(), threads }, null, 2);
@@ -86,27 +95,27 @@ export function SettingsView({
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = 'vesper-conversations.json';
+    anchor.download = 'vesper-chats.json';
     anchor.click();
     URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
+    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[88px] md:py-7 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
       <div className="max-w-2xl mx-auto space-y-7">
         <div className="space-y-1.5">
           <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">
             Settings
           </h1>
           <p className="text-sm text-[#645E78] dark:text-[#9E97B5]">
-            Account sync, subscription plan, appearance, and workspace preferences.
+            Personalize how Vesper talks to you, manage your account, and tune your experience.
           </p>
         </div>
 
         {/* Account & Subscription */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
-            Account & Subscription
+            Account &amp; Plan
           </h2>
           <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07] overflow-hidden">
             {isSignedIn && profile ? (
@@ -156,7 +165,7 @@ export function SettingsView({
                     />
                     <div>
                       <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                        Manage Billing & Plans
+                        Manage Plan &amp; Billing
                       </p>
                       <p className="text-xs text-[#645E78] dark:text-[#9E97B5] tabular-nums">
                         {activePlan.name} · {profile.messagesUsed.toLocaleString()} /{' '}
@@ -168,33 +177,115 @@ export function SettingsView({
                 </button>
               </>
             ) : (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4">
-                <div>
-                  <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                    Not signed in
-                  </p>
-                  <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
-                    Sign in with Google to sync threads, custom wraps, and track quota.
-                  </p>
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4">
+                  <div>
+                    <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                      Not signed in
+                    </p>
+                    <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
+                      Sign in with Google to save your chats, custom characters, and preferences.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onRequireSignIn('Sign in with Google to save your chats and custom characters.')
+                    }
+                    className="px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold ios-plum-button text-white shrink-0"
+                  >
+                    Sign in with Google
+                  </button>
                 </div>
                 <button
                   type="button"
-                  onClick={() =>
-                    onRequireSignIn('Sign in with Google to sync your settings and threads.')
-                  }
-                  className="px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold ios-plum-button text-white shrink-0"
+                  onClick={onOpenBilling}
+                  className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] text-left hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors"
                 >
-                  Sign in with Google
+                  <div className="flex items-center gap-3">
+                    <CreditCard
+                      className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]"
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                        View Plans &amp; Pricing
+                      </p>
+                      <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
+                        Compare Free, Plus, and Pro
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#645E78]" aria-hidden="true" />
                 </button>
-              </div>
+              </>
             )}
           </div>
         </section>
 
-        {/* Appearance & Default Model */}
+        {/* Personalization */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
-            Appearance & Model
+            Personalization
+          </h2>
+          <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+            <div className="px-4 py-3.5 space-y-2">
+              <label
+                htmlFor="settings-nickname"
+                className="block text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]"
+              >
+                What should Vesper call you?
+              </label>
+              <input
+                id="settings-nickname"
+                type="text"
+                maxLength={40}
+                value={personalization.nickname}
+                onChange={(e) => onUpdatePersonalization({ nickname: e.target.value })}
+                placeholder="Your first name or nickname (optional)"
+                className="w-full h-10 px-3.5 rounded-xl text-sm bg-white/65 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:border-[#6D28D9] focus:outline-none transition-colors"
+              />
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3.5">
+              <div>
+                <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                  Conversation Style
+                </p>
+                <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
+                  How Veloris sounds in everyday chats
+                </p>
+              </div>
+              <div className="overflow-x-auto -mx-1 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                <IosSegmentedControl<ChatVibe>
+                  options={[
+                    { value: 'natural', label: 'Natural' },
+                    { value: 'concise', label: 'Concise' },
+                    { value: 'playful', label: 'Playful' },
+                    { value: 'thoughtful', label: 'Thoughtful' },
+                  ]}
+                  value={personalization.chatVibe}
+                  onChange={(chatVibe) => onUpdatePersonalization({ chatVibe })}
+                  layoutId="settings-chat-vibe"
+                  ariaLabel="Conversation style"
+                  size="sm"
+                />
+              </div>
+            </div>
+
+            <IosToggleRow
+              label="Rich Story Narration"
+              description="Include italicized actions and scene atmosphere in Roleplay Theater"
+              checked={personalization.rpRichNarration}
+              onChange={(rpRichNarration) => onUpdatePersonalization({ rpRichNarration })}
+            />
+          </div>
+        </section>
+
+        {/* Appearance & Preferences */}
+        <section className="space-y-2.5">
+          <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
+            Appearance &amp; Preferences
           </h2>
           <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07]">
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
@@ -203,7 +294,7 @@ export function SettingsView({
                   Theme
                 </p>
                 <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                  Alabaster lilac light or obsidian dark
+                  Switch between light and dark mode
                 </p>
               </div>
               <IosSegmentedControl<ThemePreference>
@@ -222,22 +313,22 @@ export function SettingsView({
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
               <div>
                 <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                  Default Reasoning
+                  Default Response Depth
                 </p>
                 <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                  Applied when starting a new conversation
+                  Used when starting a brand-new chat
                 </p>
               </div>
               <IosSegmentedControl<ReasoningMode>
                 options={[
-                  { value: 'instant', label: 'Instant' },
+                  { value: 'instant', label: 'Quick' },
                   { value: 'balanced', label: 'Balanced' },
                   { value: 'deep', label: 'Deep' },
                 ]}
                 value={settings.defaultMode}
                 onChange={(defaultMode) => onUpdateSettings({ defaultMode })}
                 layoutId="settings-default-mode"
-                ariaLabel="Default reasoning mode"
+                ariaLabel="Default response depth"
                 size="sm"
               />
             </div>
@@ -247,24 +338,24 @@ export function SettingsView({
         {/* Interaction Switches */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
-            Interaction
+            Chat Experience
           </h2>
           <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07]">
             <IosToggleRow
-              label="Stream Responses"
-              description="Render assistant tokens live as they arrive"
+              label="Live Typing"
+              description="Show replies smoothly word by word as they arrive"
               checked={settings.streamResponses}
               onChange={(streamResponses) => onUpdateSettings({ streamResponses })}
             />
             <IosToggleRow
-              label="Enter Sends Message"
-              description="Use Shift+Enter for a newline inside the composer"
+              label="Press Enter to Send"
+              description="Use Shift+Enter when you want a new line"
               checked={settings.enterToSend}
               onChange={(enterToSend) => onUpdateSettings({ enterToSend })}
             />
             <IosToggleRow
-              label="Compact Spacing"
-              description="Tighter vertical rhythm across message feeds"
+              label="Compact Layout"
+              description="Fit more messages comfortably on screen at once"
               checked={settings.compactDensity}
               onChange={(compactDensity) => onUpdateSettings({ compactDensity })}
             />
@@ -274,7 +365,7 @@ export function SettingsView({
         {/* Data Management */}
         <section className="space-y-2.5">
           <h2 className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] px-1">
-            Workspace Data
+            Your Data &amp; Privacy
           </h2>
           <div className="rounded-[24px] ios-glass-card divide-y divide-black/[0.05] dark:divide-white/[0.07] overflow-hidden">
             <button
@@ -284,10 +375,10 @@ export function SettingsView({
             >
               <div>
                 <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                  Export Conversations
+                  Download Your Chats
                 </p>
                 <p className="text-xs text-[#645E78] dark:text-[#9E97B5] tabular-nums">
-                  {threads.length} saved threads as JSON
+                  {savedThreadsCount} saved {savedThreadsCount === 1 ? 'conversation' : 'conversations'}
                 </p>
               </div>
               <Download className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
@@ -300,10 +391,10 @@ export function SettingsView({
             >
               <div>
                 <p className="text-sm font-medium text-rose-600 dark:text-rose-400">
-                  Reset Sample Workspace
+                  Clear Local Chats
                 </p>
                 <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                  Restore default threads and custom wraps
+                  Start fresh with a clean slate on this device
                 </p>
               </div>
               <RotateCcw className="w-4 h-4 text-rose-600 dark:text-rose-400" aria-hidden="true" />
@@ -315,8 +406,8 @@ export function SettingsView({
       <IosBottomSheet
         open={confirmResetOpen}
         onClose={() => setConfirmResetOpen(false)}
-        title="Reset Workspace?"
-        subtitle="This clears your local threads and restores the starter examples."
+        title="Clear Local Chats?"
+        subtitle="This clears unsaved local conversations and resets preferences on this device."
       >
         <div className="flex items-center justify-end gap-2.5 pt-2">
           <button
@@ -334,7 +425,7 @@ export function SettingsView({
             }}
             className="px-4 py-2.5 min-h-[44px] rounded-xl text-sm font-medium bg-rose-600 hover:bg-rose-700 text-white transition-colors"
           >
-            Reset Workspace
+            Clear Chats
           </button>
         </div>
       </IosBottomSheet>

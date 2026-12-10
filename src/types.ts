@@ -1,6 +1,6 @@
 export type ReasoningMode = 'instant' | 'balanced' | 'deep';
 
-export type TabId = 'chat' | 'wraps' | 'studio' | 'billing' | 'settings';
+export type TabId = 'chat' | 'roleplay' | 'billing' | 'settings';
 
 export type WrapCategory = 'All' | 'Writing' | 'Engineering' | 'Strategy' | 'Custom';
 
@@ -9,6 +9,48 @@ export type PlanId = 'starter' | 'pro' | 'team';
 export type BillingCycle = 'monthly' | 'annual';
 
 export type SubscriptionStatus = 'active' | 'trialing' | 'canceled';
+
+export type ChatVibe = 'natural' | 'concise' | 'playful' | 'thoughtful';
+
+export interface PersonalizationPrefs {
+  nickname: string;
+  chatVibe: ChatVibe;
+  rpRichNarration: boolean;
+}
+
+export interface AiModelOption {
+  id: string;
+  name: string;
+  tagline: string;
+  badge?: string;
+  comingSoon?: boolean;
+}
+
+export type RoleplayGenre =
+  | 'All'
+  | 'Romance'
+  | 'Mystery & Noir'
+  | 'Fantasy'
+  | 'Sci-Fi'
+  | 'Slice of Life'
+  | 'Thriller';
+
+export interface RoleplayStory {
+  id: string;
+  title: string;
+  characterName: string;
+  characterRole: string;
+  genre: Exclude<RoleplayGenre, 'All'>;
+  tropes: string[];
+  premise: string;
+  personality: string;
+  userRole: string;
+  openingScene: string;
+  gradient: string;
+  accentHex: string;
+  featured?: boolean;
+  isCustom?: boolean;
+}
 
 export interface WrapPersona {
   id: string;
@@ -47,6 +89,8 @@ export interface ChatThread {
   title: string;
   wrapId: string;
   mode: ReasoningMode;
+  kind?: 'chat' | 'roleplay';
+  storyId?: string;
   messages: ChatMessage[];
   createdAt: number;
   updatedAt: number;

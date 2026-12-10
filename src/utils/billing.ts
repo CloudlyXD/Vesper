@@ -7,7 +7,7 @@ export interface SaasPlan {
   monthlyPriceCents: number;
   annualMonthlyPriceCents: number;
   messageQuota: number;
-  customWrapLimit: number | null; // null means unlimited
+  customWrapLimit: number | null; // null means unlimited custom RP characters
   deepThinkEnabled: boolean;
   multimodalEnabled: boolean;
   priorityThroughput: boolean;
@@ -17,8 +17,8 @@ export interface SaasPlan {
 export const SAAS_PLANS: SaasPlan[] = [
   {
     id: 'starter',
-    name: 'Starter',
-    audience: 'For individuals exploring wraps',
+    name: 'Free',
+    audience: 'For everyday chat and exploring stories',
     monthlyPriceCents: 0,
     annualMonthlyPriceCents: 0,
     messageQuota: 50,
@@ -27,16 +27,16 @@ export const SAAS_PLANS: SaasPlan[] = [
     multimodalEnabled: true,
     priorityThroughput: false,
     highlights: [
-      '50 AI wrap messages / month',
-      'Up to 3 custom wraps',
-      'Instant & Balanced reasoning',
-      'Google cloud thread sync',
+      '50 Veloris messages / month',
+      'Full Roleplay Theater access',
+      'Up to 3 custom RP characters',
+      'Sync chats across all devices',
     ],
   },
   {
     id: 'pro',
-    name: 'Pro',
-    audience: 'For daily builders & writers',
+    name: 'Plus',
+    audience: 'For daily thinkers, writers & storytellers',
     monthlyPriceCents: 1900,
     annualMonthlyPriceCents: 1500,
     messageQuota: 1500,
@@ -45,16 +45,16 @@ export const SAAS_PLANS: SaasPlan[] = [
     multimodalEnabled: true,
     priorityThroughput: false,
     highlights: [
-      '1,500 AI wrap messages / month',
-      'Unlimited custom wraps',
-      'Deep Think high-reasoning mode',
-      'Prompt Studio & image analysis',
+      '1,500 Veloris messages / month',
+      'Unlimited custom RP characters',
+      'Deep thinking & image understanding',
+      'Early access to upcoming AI models',
     ],
   },
   {
     id: 'team',
-    name: 'Team',
-    audience: 'For scaling product teams',
+    name: 'Pro',
+    audience: 'For power users & endless roleplay worlds',
     monthlyPriceCents: 4900,
     annualMonthlyPriceCents: 3900,
     messageQuota: 10000,
@@ -63,10 +63,10 @@ export const SAAS_PLANS: SaasPlan[] = [
     multimodalEnabled: true,
     priorityThroughput: true,
     highlights: [
-      '10,000 AI wrap messages / month',
-      'Unlimited custom wraps',
-      'Priority streaming throughput',
-      'Full JSON export & billing ledger',
+      '10,000 Veloris messages / month',
+      'Unlimited custom RP characters',
+      'Priority response speed',
+      'Full chat archive & receipt history',
     ],
   },
 ];
@@ -108,7 +108,7 @@ export function getUsageStatus(messagesUsed: number, messageQuota: number): {
   if (percent >= 80) {
     return { percent, state: 'warning', label: 'Approaching monthly limit' };
   }
-  return { percent, state: 'nominal', label: 'Active · Within quota' };
+  return { percent, state: 'nominal', label: 'Active · Within plan' };
 }
 
 export function canSendMessage(messagesUsed: number, messageQuota: number): boolean {
@@ -120,8 +120,8 @@ export function canUseReasoningMode(planId: PlanId, mode: ReasoningMode): boolea
   return getPlanById(planId).deepThinkEnabled;
 }
 
-export function canCreateCustomWrap(planId: PlanId, existingCustomCount: number): boolean {
+export function canCreateCustomWrap(planId: PlanId, currentCustomCount: number): boolean {
   const limit = getPlanById(planId).customWrapLimit;
   if (limit === null) return true;
-  return existingCustomCount < limit;
+  return currentCustomCount < limit;
 }

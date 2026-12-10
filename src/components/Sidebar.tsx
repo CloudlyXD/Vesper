@@ -1,26 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import {
-  Layers,
+  Clapperboard,
   LogOut,
-  MessageSquare,
   Pin,
   Plus,
   Search,
   Settings as SettingsIcon,
-  Sliders,
   Trash2,
   X,
 } from 'lucide-react';
-import type { ChatThread, TabId, UserProfile, WrapPersona } from '../types';
+import type { ChatThread, TabId, UserProfile } from '../types';
 import { filterThreads } from '../utils/wraps';
+import { isRoleplayThreadId } from '../data/modelsAndStories';
 import { VesperChatsMark, WrapIcon } from './WrapIcon';
 
 interface SidebarProps {
   threads: ChatThread[];
   activeThreadId: string;
   activeTab: TabId;
-  wraps: WrapPersona[];
   profile: UserProfile | null;
   isSignedIn: boolean;
   authReady: boolean;
@@ -41,7 +39,6 @@ export function Sidebar({
   threads,
   activeThreadId,
   activeTab,
-  wraps,
   profile,
   isSignedIn,
   authReady,
@@ -58,9 +55,13 @@ export function Sidebar({
   onCloseMobile,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
-  // Only threads with real content belong in sidebar history; empty New Chat drafts stay hidden
+  // Only general (non-RP) threads with real content belong in sidebar history
   const savedThreads = threads.filter(
-    (t) => t.messages.length > 0 || (t.messageCount ?? 0) > 0,
+    (t) =>
+      t.kind !== 'roleplay' &&
+      !isRoleplayThreadId(t.wrapId) &&
+      !t.storyId &&
+      (t.messages.length > 0 || (t.messageCount ?? 0) > 0),
   );
   const filtered = filterThreads(savedThreads, search);
   const drawerX = useMotionValue(0);
@@ -71,9 +72,6 @@ export function Sidebar({
       drawerX.set(0);
     }
   }, [mobileOpen, drawerX]);
-
-  const getWrap = (wrapId: string) =>
-    wraps.find((w) => w.id === wrapId) ?? wraps[0];
 
   const sidebarBody = (
     <div className="flex flex-col h-full ios-glass-sidebar">
@@ -109,44 +107,6 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* Mobile Workspace Mode Switcher (replaces bottom dock cleanly) */}
-        <div
-          role="tablist"
-          aria-label="Workspace sections"
-          className="md:hidden grid grid-cols-3 gap-1 p-1 rounded-2xl bg-[#E8E3F4]/70 dark:bg-white/[0.06] border border-white/60 dark:border-white/[0.07]"
-        >
-          {(
-            [
-              { id: 'chat', label: 'Chat', icon: MessageSquare },
-              { id: 'wraps', label: 'Wraps', icon: Layers },
-              { id: 'studio', label: 'Studio', icon: Sliders },
-            ] as const
-          ).map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  onSelectTab(item.id);
-                  onCloseMobile();
-                }}
-                className={`flex items-center justify-center gap-1.5 py-2 min-h-[36px] rounded-xl text-xs font-medium transition-all active:scale-[0.97] ${
-                  active
-                    ? 'bg-white dark:bg-[#231D3A] text-[#5B21B6] dark:text-[#DDD6FE] shadow-[0_2px_8px_rgba(36,18,82,0.08)] dark:shadow-[0_2px_10px_rgba(0,0,0,0.35)]'
-                    : 'text-[#5E5773] dark:text-[#A39CB9] hover:text-[#14111E] dark:hover:text-white'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
         <label className="relative block">
           <span className="sr-only">Search threads</span>
           <Search
@@ -161,9 +121,37 @@ export function Sidebar({
             className="w-full h-10 pl-8 pr-3 rounded-xl text-xs bg-[#E8E3F4]/65 dark:bg-white/[0.06] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] border border-white/50 dark:border-white/[0.06] focus:border-[#6D28D9]/45 focus:bg-white/85 dark:focus:bg-white/[0.1] focus:outline-none transition-all"
           />
         </label>
+
+        {/* Mobile Roleplay Theater Entry (separated from General Chat history) */}
+        <button
+          type="button"
+          onClick={() => {
+            onSelectTab('roleplay');
+            onCloseMobile();
+          }}
+          className={`md:hidden w-full flex items-center justify-between gap-2 px-3 py-2.5 min-h-[40px] rounded-xl text-xs font-medium transition-all active:scale-[0.98] ${
+            activeTab === 'roleplay'
+              ? 'bg-[#7C3AED] text-white shadow-[0_4px_14px_rgba(124,58,237,0.35)]'
+              : 'bg-white/65 dark:bg-white/[0.06] text-[#14111E] dark:text-[#F4F2FA] border border-white/70 dark:border-white/[0.08] hover:bg-white/90 dark:hover:bg-white/[0.1]'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Clapperboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Roleplay Theater</span>
+          </span>
+          <span
+            className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider leading-none border ${
+              activeTab === 'roleplay'
+                ? 'bg-amber-300/22 text-amber-200 border-amber-300/35'
+                : 'bg-amber-500/14 text-amber-800 border-amber-600/25 dark:bg-amber-400/16 dark:text-amber-300 dark:border-amber-400/30'
+            }`}
+          >
+            Beta
+          </span>
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto vesper-scroll p-2.5 space-y-1">
+      <div className="flex-1 overflow-y-auto vesper-scroll-inset [scrollbar-gutter:stable] pl-2.5 pr-1.5 py-2.5 space-y-1">
         {filtered.length === 0 ? (
           <div className="px-3 py-8 text-center">
             <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
@@ -173,7 +161,6 @@ export function Sidebar({
         ) : (
           filtered.map((thread) => {
             const active = thread.id === activeThreadId;
-            const wrap = getWrap(thread.wrapId);
             return (
               <div
                 key={thread.id}
@@ -191,12 +178,13 @@ export function Sidebar({
                   className="flex-1 min-w-0 flex items-start gap-2.5 px-3 py-2.5 min-h-[48px] text-left rounded-2xl focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
                 >
                   <span
-                    className={`relative mt-0.5 w-8 h-8 rounded-[12px] flex items-center justify-center shrink-0 transition-transform group-hover:scale-[1.03] ${active
-                      ? 'ios-plum-button text-white shadow-[0_4px_12px_rgba(109,40,217,0.28)]'
-                      : 'bg-gradient-to-br from-white/90 to-[#F3EFFC]/80 dark:from-white/[0.09] dark:to-white/[0.03] text-[#6D28D9] dark:text-[#A78BFA] border border-white/80 dark:border-white/[0.1] shadow-[0_1px_4px_rgba(36,18,82,0.05)]'
-                      }`}
+                    className={`relative mt-0.5 w-8 h-8 rounded-[12px] flex items-center justify-center shrink-0 transition-transform group-hover:scale-[1.03] ${
+                      active
+                        ? 'ios-plum-button text-white shadow-[0_4px_12px_rgba(109,40,217,0.28)]'
+                        : 'bg-gradient-to-br from-white/90 to-[#F3EFFC]/80 dark:from-white/[0.09] dark:to-white/[0.03] text-[#6D28D9] dark:text-[#A78BFA] border border-white/80 dark:border-white/[0.1] shadow-[0_1px_4px_rgba(36,18,82,0.05)]'
+                    }`}
                   >
-                    <WrapIcon name={wrap.iconName} active={active} variant="whiteBg" className="w-4 h-4" />
+                    <WrapIcon name="sparkles" active={active} variant="whiteBg" className="w-4 h-4" />
                     {active && (
                       <span
                         aria-hidden="true"
@@ -209,7 +197,11 @@ export function Sidebar({
                       {thread.title}
                     </span>
                     <span className="block text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5 tabular-nums">
-                      {wrap.name} · {thread.messages.length > 0 ? thread.messages.length : (thread.messageCount ?? 0)} msg
+                      Veloris ·{' '}
+                      {thread.messages.length > 0
+                        ? thread.messages.length
+                        : (thread.messageCount ?? 0)}{' '}
+                      msg
                     </span>
                   </span>
                 </button>

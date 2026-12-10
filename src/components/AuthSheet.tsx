@@ -23,10 +23,10 @@ export function AuthSheet({
     <IosBottomSheet
       open={open}
       onClose={onClose}
-      title="Continue to Vesper Cloud"
+      title="Continue to Vesper"
       subtitle={
         reason ||
-        'Sign in with Google to run live AI wraps, sync threads across devices, and manage your plan.'
+        'Sign in with Google to save your chats, custom characters, and pick up on any device.'
       }
     >
       <div className="space-y-5">
@@ -34,19 +34,19 @@ export function AuthSheet({
           <VesperMark className="w-10 h-10 shrink-0" />
           <div className="min-w-0">
             <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-              Starter Plan Included
+              Free Plan Included
             </p>
             <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-              50 free monthly AI wrap messages · No card required
+              50 free monthly messages · Full Roleplay Theater · No card required
             </p>
           </div>
         </div>
 
         <ul className="space-y-2.5 text-xs text-[#4A4361] dark:text-[#C5BEDB]">
           {[
-            'Sync conversation threads and custom wraps in real time',
-            'Unlock live AI streaming and prompt refinement',
-            'Track monthly message quota and upgrade anytime',
+            'Save your conversations and Roleplay stories across devices',
+            'Create custom characters and upload images in chat',
+            'Keep your preferences and nickname synced automatically',
           ].map((item) => (
             <li key={item} className="flex items-center gap-2.5">
               <span className="w-5 h-5 rounded-full bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#C4B5FD] flex items-center justify-center shrink-0">

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, CreditCard, Download, Lock, Sparkles } from 'lucide-react';
+import { ArrowRight, Check, CreditCard, Download, Lock } from 'lucide-react';
 import type { BillingCycle, BillingInvoice, PlanId, UserProfile } from '../types';
 import {
   SAAS_PLANS,
@@ -113,16 +113,16 @@ export function BillingView({
         : 'bg-[#6D28D9] dark:bg-[#A78BFA]';
 
   return (
-    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:py-6 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
+    <div className="h-full overflow-y-auto vesper-scroll px-4 sm:px-6 lg:px-10 pt-[88px] md:py-7 pb-[calc(2rem+env(safe-area-inset-bottom,0px))] md:pb-10">
       <div className="max-w-5xl mx-auto space-y-7">
         {/* Header + Billing Cadence Toggle */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1.5">
             <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">
-              Billing & Plans
+              Plans &amp; Billing
             </h1>
             <p className="text-sm text-[#645E78] dark:text-[#9E97B5]">
-              Manage your monthly message quota, Deep Think access, and subscription receipts.
+              Manage your monthly messages, custom Roleplay characters, and receipts.
             </p>
           </div>
 
@@ -192,8 +192,8 @@ export function BillingView({
                 }
                 className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[44px] rounded-2xl text-sm font-medium ios-plum-button text-white shrink-0 active:scale-[0.98]"
               >
-                <Sparkles className="w-4 h-4" aria-hidden="true" />
                 <span>Sign in with Google</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </button>
             ) : (
               <div className="text-left sm:text-right">
@@ -229,11 +229,11 @@ export function BillingView({
               </p>
             </div>
 
-            {/* Custom Wrap Capacity */}
+            {/* Custom Character Capacity */}
             <div className="p-4 rounded-2xl bg-white/55 dark:bg-white/[0.04] border border-white/75 dark:border-white/[0.07] space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-medium text-[#4A4361] dark:text-[#C5BEDB]">
-                  Custom Wraps Created
+                  Custom Characters
                 </span>
                 <span className="font-semibold text-[#14111E] dark:text-[#F4F2FA] tabular-nums">
                   {activePlan.customWrapLimit === null
@@ -254,8 +254,8 @@ export function BillingView({
               </div>
               <p className="text-[11px] text-[#645E78] dark:text-[#9E97B5]">
                 {activePlan.deepThinkEnabled
-                  ? 'Deep Think reasoning enabled on this plan'
-                  : 'Upgrade to Pro for Deep Think & unlimited custom wraps'}
+                  ? 'Deep response mode & unlimited characters unlocked'
+                  : 'Upgrade to Plus for Deep responses & unlimited characters'}
               </p>
             </div>
           </div>

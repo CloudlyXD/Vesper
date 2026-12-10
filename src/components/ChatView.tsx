@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import {
   ArrowUp,
+  AudioLines,
+  Calendar,
   Check,
   ChevronDown,
+  Clapperboard,
+  Compass,
   Copy,
+  Flame,
   ImagePlus,
+  Lightbulb,
   Lock,
+  PenLine,
   RefreshCw,
   SlidersHorizontal,
   Square,
+  UtensilsCrossed,
   Wand2,
   X,
 } from 'lucide-react';
@@ -18,8 +26,10 @@ import type {
   MessageAttachment,
   PlanId,
   ReasoningMode,
+  RoleplayStory,
   WrapPersona,
 } from '../types';
+import { AI_MODELS, EVERYDAY_QUICK_STARTERS } from '../data/modelsAndStories';
 import { canSendMessage, canUseReasoningMode, getUsageStatus } from '../utils/billing';
 import { formatLatency, getModeLabel } from '../utils/wraps';
 import { MarkdownRenderer } from './MarkdownRenderer';
@@ -28,8 +38,9 @@ import { IosBottomSheet } from './IosBottomSheet';
 
 interface ChatViewProps {
   thread: ChatThread;
-  wraps: WrapPersona[];
   activeWrap: WrapPersona;
+  activeStory?: RoleplayStory | null;
+  nickname?: string;
   settings: AppSettings;
   isStreaming: boolean;
   loadingMessages: boolean;
@@ -41,11 +52,10 @@ interface ChatViewProps {
   getIdToken: () => Promise<string | null>;
   onRequireSignIn: (reason?: string) => void;
   onOpenBilling: () => void;
-  onOpenWraps: () => void;
+  onOpenRoleplay: () => void;
   onSendMessage: (text: string, attachment?: MessageAttachment) => void;
   onStopStreaming: () => void;
   onRegenerateLast: () => void;
-  onChangeWrap: (wrapId: string) => void;
   onChangeMode: (mode: ReasoningMode) => void;
 }
 
@@ -71,21 +81,21 @@ const REASONING_MODES: Array<{
 }> = [
     {
       id: 'instant',
-      label: 'Instant',
-      modelTag: 'Flash Lite',
-      description: 'Lowest latency for rapid drafts, quick lookups, and everyday Q&A.',
+      label: 'Quick',
+      modelTag: 'Fast',
+      description: 'Snappy replies for everyday questions, quick edits, and casual chat.',
     },
     {
       id: 'balanced',
       label: 'Balanced',
-      modelTag: 'Gemini 4 Hydrogen',
-      description: 'Thoughtful reasoning speed for writing, product specs, and coding.',
+      modelTag: 'Standard',
+      description: 'Thoughtful, well-rounded answers for writing, planning, and ideas.',
     },
     {
       id: 'deep',
-      label: 'Deep Think',
-      modelTag: 'Gemini 4 Hydrogen · High',
-      description: 'Extended reasoning depth for architecture, debugging, and trade-offs.',
+      label: 'Deep',
+      modelTag: 'Thorough',
+      description: 'Extra depth and care for complex questions, big decisions, and long writing.',
     },
   ];
 
@@ -138,8 +148,9 @@ function StreamingMarkdown({
 
 export function ChatView({
   thread,
-  wraps,
   activeWrap,
+  activeStory,
+  nickname,
   settings,
   isStreaming,
   loadingMessages,
@@ -151,16 +162,16 @@ export function ChatView({
   getIdToken,
   onRequireSignIn,
   onOpenBilling,
-  onOpenWraps,
+  onOpenRoleplay,
   onSendMessage,
   onStopStreaming,
   onRegenerateLast,
-  onChangeWrap,
   onChangeMode,
 }: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState<MessageAttachment | undefined>();
   const [wrapSheetOpen, setWrapSheetOpen] = useState(false);
+  const [storySheetOpen, setStorySheetOpen] = useState(false);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [enhancing, setEnhancing] = useState(false);
@@ -369,7 +380,9 @@ export function ChatView({
       <div
         ref={scrollContainerRef}
         onScroll={handleFeedScroll}
-        className="flex-1 overflow-y-auto [overflow-anchor:none] vesper-scroll px-4 sm:px-6 lg:px-10 pt-20 md:pt-7 pb-36 md:pb-40"
+        className={`flex-1 overflow-y-auto [overflow-anchor:none] vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${
+          activeStory ? 'pt-[112px] md:pt-14' : 'pt-[88px] md:pt-7'
+        }`}
       >
         <div className="max-w-3xl mx-auto">
           {isWaitingCloudMessages ? (
@@ -380,73 +393,69 @@ export function ChatView({
             </div>
           ) : !hasMessages ? (
             <div className="py-6 sm:py-12 space-y-8">
-              <div className="space-y-4">
+              <div className="space-y-3.5">
                 <VesperMark className="w-11 h-11" />
                 <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-xl">
-                  What would you like to wrap and refine today?
+                  {nickname?.trim()
+                    ? `How can I help today, ${nickname.trim()}?`
+                    : 'What’s on your mind today?'}
                 </h1>
                 <p className="text-sm sm:text-base text-[#645E78] dark:text-[#9E97B5] max-w-xl leading-relaxed">
-                  Active persona:{' '}
+                  Chat with{' '}
                   <span className="font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                    {activeWrap.name}
+                    Veloris
                   </span>{' '}
-                  · {activeWrap.subtitle}
+                  for everyday questions, writing, and ideas — or step into{' '}
+                  <button
+                    type="button"
+                    onClick={onOpenRoleplay}
+                    className="font-medium text-[#6D28D9] dark:text-[#C4B5FD] hover:underline"
+                  >
+                    Roleplay Theater
+                  </button>
+                  .
                 </p>
               </div>
 
-              {/* Quick Wrap Switcher Row */}
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5]">
-                    Switch wrap
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setWrapSheetOpen(true)}
-                    className="text-xs font-medium text-[#6D28D9] dark:text-[#A78BFA] hover:underline whitespace-nowrap"
-                  >
-                    View all wraps
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {wraps.slice(0, 6).map((wrap) => {
-                    const selected = wrap.id === activeWrap.id;
-                    return (
-                      <button
-                        key={wrap.id}
-                        type="button"
-                        onClick={() => onChangeWrap(wrap.id)}
-                        className={`flex items-center gap-2.5 p-3 min-h-[54px] rounded-2xl text-left transition-all active:scale-[0.97] ${selected
-                          ? 'ios-glass-card ring-1 ring-[#6D28D9]/45 dark:ring-[#8B5CF6]/55 bg-white/85 dark:bg-[#231D3A]/80 text-[#14111E] dark:text-white'
-                          : 'ios-glass-card text-[#14111E] dark:text-[#E2DDF2] hover:bg-white/85 dark:hover:bg-[#1E1930]/80'
-                          }`}
-                      >
-                        <span
-                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${selected
-                            ? 'ios-plum-button text-white'
-                            : 'bg-[#F0ECFA]/80 dark:bg-white/[0.08] text-[#6D28D9] dark:text-[#C4B5FD]'
-                            }`}
-                        >
-                          <WrapIcon name={wrap.iconName} active={selected} variant="pcWhiteBg" className="w-4 h-4" />
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-xs font-semibold truncate">
-                            {wrap.name}
-                          </span>
-                          <span className="block text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate">
-                            {getModeLabel(wrap.defaultMode)}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+              {/* Everyday Quick Action Pills */}
+              <div className="flex flex-wrap gap-2">
+                {EVERYDAY_QUICK_STARTERS.map((item) => {
+                  const QuickIcon =
+                    item.id === 'write'
+                      ? PenLine
+                      : item.id === 'plan'
+                        ? Calendar
+                        : item.id === 'explain'
+                          ? Lightbulb
+                          : UtensilsCrossed;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (atQuotaLimit) {
+                          if (isSignedIn) {
+                            onOpenBilling();
+                          } else {
+                            onRequireSignIn('Guest limit reached (10/10 messages in 24h). Sign in with Google for 50 free monthly messages!');
+                          }
+                          return;
+                        }
+                        onSendMessage(item.prompt);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-full text-xs font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08] transition-all active:scale-[0.97]"
+                    >
+                      <QuickIcon className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
               </div>
 
               {/* Starter Prompts */}
               <div className="space-y-2.5">
                 <span className="block text-xs font-medium text-[#645E78] dark:text-[#9E97B5]">
-                  Starter prompts for {activeWrap.name}
+                  Try asking
                 </span>
                 <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07] rounded-3xl ios-glass-card overflow-hidden">
                   {activeWrap.starterPrompts.map((prompt) => (
@@ -458,7 +467,7 @@ export function ChatView({
                           if (isSignedIn) {
                             onOpenBilling();
                           } else {
-                            onRequireSignIn('Incognito Chat quota reached (10/10 messages in 24h). Sign in with Google for 50 free messages/month!');
+                            onRequireSignIn('Guest limit reached (10/10 messages in 24h). Sign in with Google for 50 free monthly messages!');
                           }
                           return;
                         }
@@ -478,6 +487,42 @@ export function ChatView({
             </div>
           ) : (
             <div className={settings.compactDensity ? 'space-y-4' : 'space-y-6'}>
+              {activeStory && (
+                <div
+                  className={`rounded-3xl bg-gradient-to-r ${activeStory.gradient} p-4 text-white flex items-center justify-between gap-3 shadow-sm`}
+                >
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wide text-white/75">
+                      {activeStory.genre} · {activeStory.tropes.slice(0, 2).join(' · ')}
+                    </p>
+                    <p className="text-sm font-semibold truncate">{activeStory.title}</p>
+                    <p className="text-xs text-white/80 truncate">
+                      Playing opposite {activeStory.characterName}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenRoleplay}
+                    className="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/18 hover:bg-white/25 backdrop-blur-md whitespace-nowrap shrink-0"
+                  >
+                    Stories
+                  </button>
+                </div>
+              )}
+              {activeStory && thread.messages[0]?.role !== 'assistant' && (
+                <article className="space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs text-[#645E78] dark:text-[#9E97B5] tabular-nums">
+                    <span className="font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                      {activeStory.characterName}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>Opening Scene</span>
+                  </div>
+                  <div className="pt-0.5">
+                    <MarkdownRenderer content={activeStory.openingScene} />
+                  </div>
+                </article>
+              )}
               {thread.messages.map((msg, idx) => {
                 const isUser = msg.role === 'user';
                 const isLastAssistant = !isUser && idx === thread.messages.length - 1;
@@ -508,7 +553,7 @@ export function ChatView({
                   <article key={msg.id} className="space-y-2.5">
                     <div className="flex items-center gap-2 text-xs text-[#645E78] dark:text-[#9E97B5] tabular-nums">
                       <span className="font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                        {activeWrap.name}
+                        {activeStory ? activeStory.characterName : activeWrap.name}
                       </span>
                       {msg.mode && (
                         <>
@@ -678,15 +723,26 @@ export function ChatView({
           {/* Top Composer Controls Row */}
           <div className="flex items-center justify-between gap-2 px-1">
             <div className="flex items-center gap-1.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setWrapSheetOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/15 dark:hover:bg-[#8B5CF6]/30 transition-colors whitespace-nowrap shrink-0"
-              >
-                <WrapIcon name={activeWrap.iconName} variant="whiteBg" className="w-3.5 h-3.5" />
-                <span className="max-w-[120px] truncate">{activeWrap.name}</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
-              </button>
+              {activeStory ? (
+                <button
+                  type="button"
+                  onClick={() => setStorySheetOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/15 dark:hover:bg-[#8B5CF6]/30 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Clapperboard className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span className="max-w-[120px] truncate">{activeStory.characterName}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setWrapSheetOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 text-[#5B21B6] dark:text-[#DDD6FE] hover:bg-[#6D28D9]/15 dark:hover:bg-[#8B5CF6]/30 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <WrapIcon name="sparkles" variant="whiteBg" className="w-3.5 h-3.5" />
+                  <span className="max-w-[120px] truncate">Veloris</span>
+                  <ChevronDown className="w-3.5 h-3.5 opacity-70" aria-hidden="true" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -804,8 +860,10 @@ export function ChatView({
                   atQuotaLimit
                     ? isSignedIn
                       ? 'Monthly limit reached — upgrade plan to continue…'
-                      : '24h Incognito limit reached — sign in with Google to continue…'
-                    : `Message ${activeWrap.name}…`
+                      : '24h guest limit reached — sign in with Google to continue…'
+                    : activeStory
+                      ? `Reply to ${activeStory.characterName}…`
+                      : 'Message Veloris…'
                 }
                 className="w-full resize-none bg-transparent px-2.5 py-2.5 text-[15px] leading-snug text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px]"
               />
@@ -838,74 +896,141 @@ export function ChatView({
         </div>
       </div>
 
-      {/* Bottom Sheet: Wrap Persona Picker */}
+      {/* Bottom Sheet: AI Model Picker (4 Models: Veloris + 3 Coming Soon) */}
       <IosBottomSheet
         open={wrapSheetOpen}
         onClose={() => setWrapSheetOpen(false)}
-        title="Choose AI Wrap"
-        subtitle="System persona and tone for this conversation"
+        title="Choose AI Model"
+        subtitle="Select the intelligence powering your conversation"
       >
-        <div className="divide-y divide-black/[0.05] dark:divide-white/[0.07] rounded-2xl border border-white/70 dark:border-white/[0.08] overflow-hidden">
-          {wraps.map((wrap) => {
-            const selected = wrap.id === activeWrap.id;
+        <div className="space-y-2.5">
+          {AI_MODELS.map((model) => {
+            const isComingSoon = Boolean(model.comingSoon);
+            const selected = !isComingSoon;
             return (
-              <button
-                key={wrap.id}
-                type="button"
+              <div
+                key={model.id}
                 onClick={() => {
-                  onChangeWrap(wrap.id);
-                  setWrapSheetOpen(false);
+                  if (!isComingSoon) setWrapSheetOpen(false);
                 }}
-                className={`w-full flex items-center gap-3.5 px-4 py-3.5 min-h-[60px] text-left transition-colors ${selected
-                  ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20'
-                  : 'bg-white/55 dark:bg-white/[0.03] hover:bg-white/85 dark:hover:bg-white/[0.07]'
-                  }`}
+                role={isComingSoon ? undefined : 'button'}
+                tabIndex={isComingSoon ? -1 : 0}
+                className={`relative flex items-center gap-3.5 p-4 rounded-2xl border overflow-hidden transition-colors ${
+                  selected
+                    ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50 cursor-pointer'
+                    : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] select-none'
+                }`}
               >
-                <span
-                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${selected
-                    ? 'ios-plum-button text-white'
-                    : 'bg-white/80 dark:bg-white/[0.08] text-[#6D28D9] dark:text-[#C4B5FD]'
-                    }`}
+                <div
+                  className={`flex items-center gap-3.5 flex-1 min-w-0 ${
+                    isComingSoon ? 'blur-[2.5px] opacity-55 pointer-events-none' : ''
+                  }`}
                 >
-                  <WrapIcon name={wrap.iconName} active={selected} variant="pcWhiteBg" className="w-4 h-4" />
-                </span>
-                <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                    {wrap.name}
+                  <span
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      selected
+                        ? 'ios-plum-button text-white'
+                        : 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#C4B5FD]'
+                    }`}
+                  >
+                    {isComingSoon ? (
+                      model.id === 'model-horizon' ? (
+                        <Compass className="w-4 h-4" aria-hidden="true" />
+                      ) : model.id === 'model-spark' ? (
+                        <Flame className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <AudioLines className="w-4 h-4" aria-hidden="true" />
+                      )
+                    ) : (
+                      <WrapIcon name="sparkles" active={selected} variant="whiteBg" className="w-4 h-4" />
+                    )}
                   </span>
-                  <span className="block text-xs text-[#645E78] dark:text-[#9E97B5] truncate">
-                    {wrap.subtitle}
-                  </span>
-                </span>
-                {selected && (
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                        {model.name}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#645E78] dark:text-[#9E97B5] line-clamp-2 mt-0.5">
+                      {model.tagline}
+                    </p>
+                  </div>
+                </div>
+
+                {selected ? (
                   <Check
                     className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
                     aria-hidden="true"
                   />
+                ) : (
+                  <span className="relative z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/85 dark:bg-[#221C38]/90 text-[#5B21B6] dark:text-[#DDD6FE] border border-[#6D28D9]/15 dark:border-white/15 shadow-sm shrink-0">
+                    <Lock className="w-3 h-3" aria-hidden="true" />
+                    <span>Coming Soon</span>
+                  </span>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setWrapSheetOpen(false);
-            onOpenWraps();
-          }}
-          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-2xl text-xs font-medium bg-[#6D28D9]/8 dark:bg-[#8B5CF6]/16 hover:bg-[#6D28D9]/14 dark:hover:bg-[#8B5CF6]/24 text-[#5B21B6] dark:text-[#DDD6FE] transition-colors"
-        >
-          <span>Manage &amp; create custom wraps</span>
-          <ArrowUp className="w-3.5 h-3.5 rotate-45" aria-hidden="true" />
-        </button>
       </IosBottomSheet>
 
-      {/* Bottom Sheet: Reasoning Mode Picker */}
+      {/* Bottom Sheet: Active Roleplay Story Info */}
+      {activeStory && (
+        <IosBottomSheet
+          open={storySheetOpen}
+          onClose={() => setStorySheetOpen(false)}
+          title={activeStory.title}
+          subtitle={`${activeStory.characterName} · ${activeStory.characterRole}`}
+        >
+          <div className="space-y-4">
+            <div
+              className={`rounded-2xl bg-gradient-to-br ${activeStory.gradient} p-4 text-white space-y-2.5`}
+            >
+              <div className="flex flex-wrap gap-1.5">
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-black/35">
+                  {activeStory.genre}
+                </span>
+                {activeStory.tropes.map((trope) => (
+                  <span
+                    key={trope}
+                    className="px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-white/18"
+                  >
+                    {trope}
+                  </span>
+                ))}
+              </div>
+              <p className="text-xs sm:text-sm text-white/92 leading-relaxed">
+                {activeStory.premise}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.07] p-3.5 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#645E78] dark:text-[#9E97B5]">
+                Your Role
+              </p>
+              <p className="text-xs sm:text-sm text-[#14111E] dark:text-[#F4F2FA]">
+                {activeStory.userRole}
+              </p>
+            </div>
+
+            <div className="rounded-2xl bg-black/[0.03] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.07] p-3.5 space-y-1">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-[#645E78] dark:text-[#9E97B5]">
+                Character Voice
+              </p>
+              <p className="text-xs sm:text-sm text-[#14111E] dark:text-[#F4F2FA] leading-relaxed">
+                {activeStory.personality}
+              </p>
+            </div>
+          </div>
+        </IosBottomSheet>
+      )}
+
+      {/* Bottom Sheet: Response Depth Picker */}
       <IosBottomSheet
         open={modeSheetOpen}
         onClose={() => setModeSheetOpen(false)}
-        title="Reasoning Depth"
-        subtitle="Balance response speed and analytical depth"
+        title="Response Depth"
+        subtitle="Choose between fast everyday answers or deeper thinking"
       >
         <div className="space-y-2.5">
           {REASONING_MODES.map((item) => {
@@ -938,7 +1063,7 @@ export function ChatView({
                     )}
                     {locked && (
                       <span className="inline-flex items-center gap-1 text-xs font-medium text-[#6D28D9] dark:text-[#C4B5FD]">
-                        · <Lock className="w-3 h-3" aria-hidden="true" /> Pro
+                        · <Lock className="w-3 h-3" aria-hidden="true" /> Plus
                       </span>
                     )}
                   </div>
@@ -956,17 +1081,6 @@ export function ChatView({
             );
           })}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setWrapSheetOpen(false);
-            onOpenWraps();
-          }}
-          className="mt-3 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-2xl text-xs font-medium bg-[#6D28D9]/8 dark:bg-[#8B5CF6]/16 hover:bg-[#6D28D9]/14 dark:hover:bg-[#8B5CF6]/24 text-[#5B21B6] dark:text-[#DDD6FE] transition-colors"
-        >
-          <span>Manage &amp; create custom wraps</span>
-          <ArrowUp className="w-3.5 h-3.5 rotate-45" aria-hidden="true" />
-        </button>
       </IosBottomSheet>
     </div>
   );

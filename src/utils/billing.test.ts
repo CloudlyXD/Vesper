@@ -27,7 +27,7 @@ test('getUsageStatus computes nominal, warning, and limit states accurately', ()
   assert.deepEqual(getUsageStatus(10, 50), {
     percent: 20,
     state: 'nominal',
-    label: 'Active · Within quota',
+    label: 'Active · Within plan',
   });
   assert.deepEqual(getUsageStatus(42, 50), {
     percent: 84,
