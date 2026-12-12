@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import {
   Clapperboard,
-  LogOut,
   Pin,
   Plus,
   Search,
@@ -15,6 +14,8 @@ import { filterThreads } from '../utils/wraps';
 import { isRoleplayThreadId } from '../data/modelsAndStories';
 import { VESPER_BOUNCE_SPRING, VESPER_EASE, VESPER_SPRING } from '../utils/motion';
 import { VesperChatsMark, WrapIcon } from './WrapIcon';
+
+const SHOW_SIDEBAR_NEW_CHAT_BUTTON = false;
 
 interface SidebarProps {
   threads: ChatThread[];
@@ -33,6 +34,7 @@ interface SidebarProps {
   onSignOut: () => Promise<void>;
   mobileOpen: boolean;
   desktopOpen: boolean;
+  isOnEmptyNewChat?: boolean;
   onCloseMobile: () => void;
 }
 
@@ -53,6 +55,7 @@ export function Sidebar({
   onSignOut,
   mobileOpen,
   desktopOpen,
+  isOnEmptyNewChat = false,
   onCloseMobile,
 }: SidebarProps) {
   const [search, setSearch] = useState('');
@@ -194,21 +197,28 @@ export function Sidebar({
             </h2>
           </div>
           <div className="flex items-center gap-1">
+            {SHOW_SIDEBAR_NEW_CHAT_BUTTON && (
             <motion.button
               type="button"
-              whileHover={{ scale: 1.04 }}
-              whileTap={{ scale: 0.94 }}
+              disabled={isOnEmptyNewChat}
+              whileHover={isOnEmptyNewChat ? undefined : { scale: 1.04 }}
+              whileTap={isOnEmptyNewChat ? undefined : { scale: 0.94 }}
               transition={VESPER_BOUNCE_SPRING}
               onClick={() => {
                 onNewThread();
                 onCloseMobile();
               }}
               aria-label="Start new chat thread"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-plum-button text-white whitespace-nowrap shrink-0"
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                isOnEmptyNewChat
+                  ? 'bg-black/[0.05] dark:bg-white/[0.07] text-[#8E87A3] dark:text-[#645E78] cursor-default opacity-75'
+                  : 'ios-plum-button text-white'
+              }`}
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>New</span>
             </motion.button>
+            )}
             <button
               type="button"
               onClick={onCloseMobile}
@@ -243,7 +253,6 @@ export function Sidebar({
           transition={VESPER_BOUNCE_SPRING}
           onClick={() => {
             onSelectTab('roleplay');
-            onCloseMobile();
           }}
           className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 min-h-[40px] rounded-xl text-xs font-medium transition-colors ${activeTab === 'roleplay'
             ? 'bg-[#7C3AED] text-white shadow-[0_4px_14px_rgba(124,58,237,0.35)]'
@@ -348,15 +357,6 @@ export function Sidebar({
                   }`}
               >
                 <SettingsIcon className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                aria-label="Sign out"
-                title="Sign out"
-                className="min-h-[34px] min-w-[34px] flex items-center justify-center rounded-xl text-[#645E78] dark:text-[#9E97B5] hover:text-rose-600 dark:hover:text-rose-400 hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
-              >
-                <LogOut className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
           </div>

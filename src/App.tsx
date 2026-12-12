@@ -8,6 +8,7 @@ import {
   MessageSquare,
   Plus,
   Settings as SettingsIcon,
+  ShieldAlert,
 } from 'lucide-react';
 import { SidebarSlideIcon } from './components/WrapIcon';
 import type {
@@ -57,7 +58,7 @@ import {
   type GuestQuotaStatus,
 } from './lib/guestFingerprint';
 import { BillingView } from './components/BillingView';
-import { ChatView } from './components/ChatView';
+import { ChatView, resetPrismIntro } from './components/ChatView';
 import { RoleplayView } from './components/RoleplayView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
@@ -67,6 +68,9 @@ import { Sidebar } from './components/Sidebar';
  * Flip `HIDE_SIDEBAR_ON_ROLEPLAY = false` to restore the sidebar trigger & drawer in Roleplay.
  */
 const HIDE_SIDEBAR_ON_ROLEPLAY = true;
+
+const getRpAgeGateKey = (uid?: string | null) =>
+  uid ? `vesper.rpAgeGate.v1:${uid}` : 'vesper.rpAgeGate.guest.v1';
 
 const STORAGE_KEYS = {
   threads: 'vesper.threads.v1',
@@ -143,6 +147,23 @@ export default function App() {
   const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<TabId>('chat');
   const [activeRpThreadId, setActiveRpThreadId] = useState<string | null>(null);
+  const [rpAgeVerified, setRpAgeVerified] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(getRpAgeGateKey(null)) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [rpAgeChecked, setRpAgeChecked] = useState(false);
+
+  useEffect(() => {
+    setRpAgeChecked(false);
+    try {
+      setRpAgeVerified(window.localStorage.getItem(getRpAgeGateKey(user?.uid)) === '1');
+    } catch {
+      setRpAgeVerified(false);
+    }
+  }, [user?.uid]);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
@@ -620,9 +641,21 @@ export default function App() {
     const target = threads.find((t) => t.id === threadId);
     if (!target) return;
     const updated: ChatThread = { ...target, pinned: !target.pinned };
-    setThreads((prev) =>
-      prev.map((t) => (t.id === threadId ? { ...t, pinned: updated.pinned } : t)),
+    const nextThreads = threads.map((t) =>
+      t.id === threadId ? { ...t, pinned: updated.pinned } : t,
     );
+    setThreads(nextThreads);
+    if (!user) {
+      try {
+        const nonEmpty = nextThreads.filter((t) => t.messages.length > 0);
+        if (nonEmpty.length > 0) {
+          window.localStorage.setItem(STORAGE_KEYS.incognitoThreads, JSON.stringify(nonEmpty));
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return;
+    }
     if (user) {
       const nextPinned = Boolean(updated.pinned);
       if (syncedThreadIdsRef.current.has(threadId)) {
@@ -1399,7 +1432,7 @@ export default function App() {
         <header className="absolute top-2.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] z-30">
           {/* Zone 1: Brand Title + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0">
-            {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') && (
+            {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
               <button
                 type="button"
                 onClick={() => {
@@ -1464,6 +1497,8 @@ export default function App() {
                 whileTap={{ scale: 0.94 }}
                 transition={VESPER_BOUNCE_SPRING}
                 onClick={() => {
+                  resetPrismIntro();
+                  setMobileDrawerOpen(false);
                   setActiveRpThreadId(null);
                   handleNewThread();
                 }}
@@ -1494,7 +1529,7 @@ export default function App() {
 
       {/* Main Workspace */}
       <main className="relative flex-1 min-h-0 flex overflow-hidden">
-        {activeThread && !(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') && (
+        {activeThread && !(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
           <Sidebar
             threads={generalThreads}
             activeThreadId={activeThread.id}
@@ -1530,6 +1565,7 @@ export default function App() {
             onSignOut={handleSignOut}
             mobileOpen={mobileDrawerOpen}
             desktopOpen={activeTab === 'chat' && desktopSidebarOpen}
+            isOnEmptyNewChat={isOnEmptyNewChat}
             onCloseMobile={() => setMobileDrawerOpen(false)}
           />
         )}
@@ -1572,7 +1608,7 @@ export default function App() {
             </motion.div>
           )}
 
-          {activeTab === 'roleplay' && (
+          {activeTab === 'roleplay' && rpAgeVerified && (
             <motion.div
               key="tab-roleplay"
               initial={{ opacity: 0, y: 8 }}
@@ -1684,6 +1720,115 @@ export default function App() {
         authError={authError}
         reason={authReason}
       />
+
+      {/* One-Time Per-Account / Incognito Roleplay Age Gate */}
+      <AnimatePresence>
+        {activeTab === 'roleplay' && !rpAgeVerified && (
+          <div
+            className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rp-age-gate-title"
+          >
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2, ease: VESPER_EASE }}
+              className="fixed inset-0 bg-[#14111E]/55 dark:bg-black/75 backdrop-blur-md"
+            />
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.94, y: 8 }}
+              transition={VESPER_BOUNCE_SPRING}
+              className="relative z-10 w-full max-w-md rounded-[28px] ios-glass-composer p-6 shadow-2xl space-y-5"
+            >
+              <div className="flex items-start gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 flex items-center justify-center shrink-0">
+                  <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <h2
+                      id="rp-age-gate-title"
+                      className="text-lg font-semibold text-[#14111E] dark:text-[#F4F2FA] tracking-tight"
+                    >
+                      Roleplay Theater
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-800 dark:bg-amber-400/18 dark:text-amber-300 border border-amber-500/25">
+                      18+
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
+                    {user ? `Account verification · ${user.email || user.displayName}` : 'Incognito session verification'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.08] p-3.5 space-y-2 text-[13px] text-[#4A4361] dark:text-[#C5BEDB] leading-relaxed">
+                <p>
+                  Roleplay Theater features fictional AI-driven characters and dramatic, mature storytelling themes.
+                </p>
+                <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
+                  All characters and scenarios are fictional. By continuing, you confirm you meet the age requirement and understand AI responses are generated dynamically.
+                </p>
+              </div>
+
+              <label className="flex items-start gap-3 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={rpAgeChecked}
+                  onChange={(e) => setRpAgeChecked(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded accent-[#6D28D9] cursor-pointer shrink-0"
+                />
+                <span className="text-xs sm:text-[13px] text-[#14111E] dark:text-[#F4F2FA] leading-snug">
+                  I confirm I am 18 years or older and agree to the Roleplay Theater guidelines.
+                </span>
+              </label>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.02 }}
+                  whileTap={{ scale: 0.96 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={() => {
+                    setActiveRpThreadId(null);
+                    setActiveTab('chat');
+                  }}
+                  className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.13] transition-colors"
+                >
+                  Go Back
+                </motion.button>
+                <motion.button
+                  type="button"
+                  disabled={!rpAgeChecked}
+                  whileHover={rpAgeChecked ? { scale: 1.02 } : undefined}
+                  whileTap={rpAgeChecked ? { scale: 0.96 } : undefined}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={() => {
+                    try {
+                      window.localStorage.setItem(getRpAgeGateKey(user?.uid), '1');
+                    } catch {
+                      // Ignore storage errors
+                    }
+                    setRpAgeVerified(true);
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
+                    rpAgeChecked
+                      ? 'ios-plum-button text-white'
+                      : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#8E87A3] dark:text-[#645E78] cursor-not-allowed'
+                  }`}
+                >
+                  Enter Roleplay Theater
+                </motion.button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
     </div>
     </MotionConfig >
   );

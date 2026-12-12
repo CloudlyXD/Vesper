@@ -261,6 +261,57 @@ html.dark .vesper-scroll-inset::-webkit-scrollbar-thumb:hover {
   background-color: rgba(167, 139, 250, 0.38);
 }
 
+/* Signature Opening Rainbow / Iridescent Prism Border (Apple Intelligence-style, settles after 2.8s) */
+@property --vesper-prism-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes vesper-prism-spin {
+  0% {
+    --vesper-prism-angle: 0deg;
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  78% {
+    opacity: 0.95;
+  }
+  100% {
+    --vesper-prism-angle: 360deg;
+    opacity: 0;
+  }
+}
+
+.vesper-prism-ring {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  border-radius: inherit;
+  padding: 1.75px;
+  background: conic-gradient(
+    from var(--vesper-prism-angle),
+    #8b5cf6,
+    #ec4899,
+    #f59e0b,
+    #06b6d4,
+    #6366f1,
+    #8b5cf6
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: vesper-prism-spin 2.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
 
   *,

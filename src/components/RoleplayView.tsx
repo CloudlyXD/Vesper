@@ -1175,7 +1175,7 @@ export function RoleplayView({
                             className={`relative h-24 w-full bg-gradient-to-br ${story?.gradient ?? 'from-[#3B1764] via-[#6D28D9] to-[#1E1035]'
                               } p-3.5 flex flex-col justify-between overflow-hidden`}
                           >
-                            <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2 pr-9">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-black/35 text-white/95 border border-white/15">
                                 {story?.genre ?? 'Story'}
                               </span>

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   VESPER_BOUNCE_SPRING,
@@ -12,15 +12,21 @@ import {
   ArrowUp,
   AudioLines,
   Calendar,
+  Camera,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   Compass,
   Copy,
+  FileText,
   Flame,
-  ImagePlus,
+  FolderOpen,
+  Image as ImageIcon,
   Lightbulb,
   Lock,
+  Paperclip,
   PenLine,
   RefreshCw,
   SlidersHorizontal,
@@ -41,6 +47,7 @@ import type {
 import { AI_MODELS, EVERYDAY_QUICK_STARTERS } from '../data/modelsAndStories';
 import { canSendMessage, canUseReasoningMode, getUsageStatus } from '../utils/billing';
 import { formatLatency, getModeLabel } from '../utils/wraps';
+import { getAllWelcomePreviews, getDynamicWelcomeForSession } from '../utils/welcome';
 import { MarkdownRenderer } from './MarkdownRenderer';
 import { VesperMark, WrapIcon } from './WrapIcon';
 import { IosBottomSheet } from './IosBottomSheet';
@@ -81,6 +88,23 @@ interface ChatViewProps {
  * ---------------------------------------------------------------------------
  */
 const SHOW_MODEL_TAGS_IN_REASONING = false;
+const MINIMAL_NEW_CHAT_HERO = true;
+let hasPlayedPrismIntro = false;
+
+export function resetPrismIntro() {
+  hasPlayedPrismIntro = false;
+}
+
+const HERO_FONT_OPTIONS = [
+  { id: 'instrument', label: 'Instrument Serif', family: "'Instrument Serif', Georgia, serif" },
+  { id: 'newsreader', label: 'Newsreader', family: "'Newsreader', Georgia, serif" },
+  { id: 'cormorant', label: 'Cormorant', family: "'Cormorant Garamond', Georgia, serif" },
+  { id: 'fraunces', label: 'Fraunces', family: "'Fraunces', Georgia, serif" },
+  { id: 'playfair', label: 'Playfair Display', family: "'Playfair Display', Georgia, serif" },
+  { id: 'lora', label: 'Lora', family: "'Lora', Georgia, serif" },
+  { id: 'dmserif', label: 'DM Serif', family: "'DM Serif Display', Georgia, serif" },
+  { id: 'bricolage', label: 'Bricolage', family: "'Bricolage Grotesque', sans-serif" },
+] as const;
 
 const REASONING_MODES: Array<{
   id: ReasoningMode;
@@ -183,6 +207,44 @@ export function ChatView({
   const [attachment, setAttachment] = useState<MessageAttachment | undefined>();
   const [wrapSheetOpen, setWrapSheetOpen] = useState(false);
   const [storySheetOpen, setStorySheetOpen] = useState(false);
+  const [showPrismIntro, setShowPrismIntro] = useState(() => !hasPlayedPrismIntro);
+  const [heroFontId, setHeroFontId] = useState<(typeof HERO_FONT_OPTIONS)[number]['id']>('instrument');
+
+  const attachMenuRef = useRef<HTMLDivElement | null>(null);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!attachMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        attachMenuRef.current &&
+        !attachMenuRef.current.contains(target) &&
+        !(target instanceof Element && target.closest('[data-attach-menu-trigger="true"]'))
+      ) {
+        setAttachMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') setAttachMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [attachMenuOpen]);
+
+  useEffect(() => {
+    if (!showPrismIntro) return;
+    const timer = window.setTimeout(() => {
+      hasPlayedPrismIntro = true;
+      setShowPrismIntro(false);
+    }, 2850);
+    return () => window.clearTimeout(timer);
+  }, [showPrismIntro]);
+  const [heroPreviewIdx, setHeroPreviewIdx] = useState<number | null>(null);
   const [modeSheetOpen, setModeSheetOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [enhancing, setEnhancing] = useState(false);
@@ -192,6 +254,8 @@ export function ChatView({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const maxViewportHeightRef = useRef<number>(
     typeof window !== 'undefined' ? window.innerHeight : 0,
@@ -412,6 +476,15 @@ export function ChatView({
 
   const hasMessages = thread.messages.length > 0;
   const isWaitingCloudMessages = loadingMessages && thread.messagesLoaded === false;
+  const dynamicWelcome = useMemo(
+    () => getDynamicWelcomeForSession(nickname),
+    [thread.id, nickname],
+  );
+  const welcomePreviews = useMemo(() => getAllWelcomePreviews(nickname), [nickname]);
+  const displayedWelcome =
+    heroPreviewIdx !== null && welcomePreviews.length > 0
+      ? welcomePreviews[((heroPreviewIdx % welcomePreviews.length) + welcomePreviews.length) % welcomePreviews.length]
+      : dynamicWelcome;
 
   return (
     <div className="relative flex flex-col h-full min-h-0">
@@ -450,126 +523,196 @@ export function ChatView({
               <div className="h-16 w-3/4 rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] ml-auto" />
             </div>
           ) : !hasMessages ? (
-            <motion.div
-              initial="hidden"
-              animate="visible"
-              variants={staggerContainer}
-              className="py-6 sm:py-12 space-y-8"
-            >
-              <motion.div variants={fadeSlideItem} className="space-y-3.5">
-                <motion.div
-                  initial={{ scale: 0.85, rotate: -6, opacity: 0 }}
-                  animate={{ scale: 1, rotate: 0, opacity: 1 }}
+            MINIMAL_NEW_CHAT_HERO ? (
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.32, ease: VESPER_EASE }}
+                className="relative min-h-[52vh] flex flex-col items-center justify-center text-center px-4 gap-5"
+              >
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
                   transition={VESPER_BOUNCE_SPRING}
-                  className="inline-block"
+                  onClick={() =>
+                    setHeroPreviewIdx((prev) =>
+                      prev === null ? welcomePreviews.length - 1 : prev - 1,
+                    )
+                  }
+                  aria-label="Previous welcome message"
+                  className="absolute left-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
                 >
-                  <VesperMark className="w-11 h-11" />
-                </motion.div>
-                <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-xl">
-                  {nickname?.trim()
-                    ? `How can I help today, ${nickname.trim()}?`
-                    : 'What’s on your mind today?'}
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+
+                <h1
+                  style={{
+                    fontFamily:
+                      HERO_FONT_OPTIONS.find((f) => f.id === heroFontId)?.family ??
+                      "'Instrument Serif', Georgia, serif",
+                  }}
+                  className="text-4xl sm:text-[52px] font-normal tracking-[-0.015em] leading-[1.12] text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-2xl transition-all duration-200"
+                >
+                  {displayedWelcome}
                 </h1>
-                <p className="text-sm sm:text-base text-[#645E78] dark:text-[#9E97B5] max-w-xl leading-relaxed">
-                  Chat with{' '}
-                  <span className="font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                    Veloris
-                  </span>{' '}
-                  for everyday questions, writing, and ideas — or step into{' '}
-                  <button
-                    type="button"
-                    onClick={onOpenRoleplay}
-                    className="font-medium text-[#6D28D9] dark:text-[#C4B5FD] hover:underline"
-                  >
-                    Roleplay Theater
-                  </button>
-                  .
-                </p>
-              </motion.div>
 
-              {/* Everyday Quick Action Pills */}
-              <motion.div variants={staggerContainer} className="flex flex-wrap gap-2">
-                {EVERYDAY_QUICK_STARTERS.map((item) => {
-                  const QuickIcon =
-                    item.id === 'write'
-                      ? PenLine
-                      : item.id === 'plan'
-                        ? Calendar
-                        : item.id === 'explain'
-                          ? Lightbulb
-                          : UtensilsCrossed;
-                  return (
-                    <motion.button
-                      key={item.id}
-                      type="button"
-                      variants={fadeSlideItem}
-                      whileHover={{
-                        y: -2,
-                        scale: 1.03,
-                        boxShadow: '0 8px 20px rgba(109, 40, 217, 0.14)',
-                      }}
-                      whileTap={{ scale: 0.94 }}
-                      transition={VESPER_BOUNCE_SPRING}
-                      onClick={() => {
-                        if (atQuotaLimit) {
-                          if (isSignedIn) {
-                            onOpenBilling();
-                          } else {
-                            onRequireSignIn('Guest limit reached (10/10 messages in 24h). Sign in with Google for 50 free monthly messages!');
-                          }
-                          return;
-                        }
-                        onSendMessage(item.prompt);
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-full text-xs font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
-                    >
-                      <QuickIcon className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </motion.button>
-                  );
-                })}
-              </motion.div>
-
-              {/* Starter Prompts */}
-              <motion.div variants={fadeSlideItem} className="space-y-2.5">
-                <span className="block text-xs font-medium text-[#645E78] dark:text-[#9E97B5]">
-                  Try asking
-                </span>
-                <motion.div
-                  variants={staggerContainer}
-                  className="divide-y divide-black/[0.05] dark:divide-white/[0.07] rounded-3xl ios-glass-card overflow-hidden"
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.08 }}
+                  whileTap={{ scale: 0.92 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={() =>
+                    setHeroPreviewIdx((prev) => (prev === null ? 0 : prev + 1))
+                  }
+                  aria-label="Next welcome message"
+                  className="absolute right-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
                 >
-                  {activeWrap.starterPrompts.map((prompt) => (
-                    <motion.button
-                      key={prompt}
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                </motion.button>
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#645E78] dark:text-[#9E97B5]">
+                    Experimental
+                  </p>
+                  <p className="text-[11px] text-[#645E78]/85 dark:text-[#9E97B5]/85">
+                    Use <code className="font-mono text-[#6D28D9] dark:text-[#C4B5FD]">/fontdone &lt;Font Name&gt;</code> &amp;{' '}
+                    <code className="font-mono text-[#6D28D9] dark:text-[#C4B5FD]">/removebutton</code> to finalize
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                  {HERO_FONT_OPTIONS.map((font) => {
+                    const active = heroFontId === font.id;
+                    return (
+                      <button
+                        key={font.id}
+                        type="button"
+                        onClick={() => setHeroFontId(font.id)}
+                        style={{ fontFamily: font.family }}
+                        className={`px-3 py-1 rounded-full text-xs border transition-colors ${active
+                          ? 'bg-[#6D28D9] text-white border-[#6D28D9] shadow-sm'
+                          : 'ios-glass text-[#4A4361] dark:text-[#C5BEDB] hover:text-[#14111E] dark:hover:text-white'
+                          }`}
+                      >
+                        {font.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </motion.div>
+            ) : (
+              <motion.div
+                initial="hidden"
+                animate="visible"
+                variants={staggerContainer}
+                className="py-6 sm:py-12 space-y-8"
+              >
+                <motion.div variants={fadeSlideItem} className="space-y-3.5">
+                  <h1 className="text-2xl sm:text-4xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-xl">
+                    {nickname?.trim()
+                      ? `How can I help today, ${nickname.trim()}?`
+                      : 'What’s on your mind today?'}
+                  </h1>
+                  <p className="text-sm sm:text-base text-[#645E78] dark:text-[#9E97B5] max-w-xl leading-relaxed">
+                    Chat with{' '}
+                    <span className="font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                      Veloris
+                    </span>{' '}
+                    for everyday questions, writing, and ideas — or step into{' '}
+                    <button
                       type="button"
-                      variants={fadeSlideItem}
-                      whileHover={{ x: 3 }}
-                      whileTap={{ scale: 0.99 }}
-                      transition={VESPER_SPRING}
-                      onClick={() => {
-                        if (atQuotaLimit) {
-                          if (isSignedIn) {
-                            onOpenBilling();
-                          } else {
-                            onRequireSignIn('Guest limit reached (10/10 messages in 24h). Sign in with Google for 50 free monthly messages!');
-                          }
-                          return;
-                        }
-                        onSendMessage(prompt);
-                      }}
-                      className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px] text-left text-sm text-[#1E1930] dark:text-[#E5E0F5] hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors"
+                      onClick={onOpenRoleplay}
+                      className="font-medium text-[#6D28D9] dark:text-[#C4B5FD] hover:underline"
                     >
-                      <span className="leading-snug">{prompt}</span>
-                      <ArrowUp
-                        className="w-4 h-4 rotate-45 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
-                        aria-hidden="true"
-                      />
-                    </motion.button>
-                  ))}
+                      Roleplay Theater
+                    </button>
+                    .
+                  </p>
+                </motion.div>
+
+                {/* Everyday Quick Action Pills */}
+                <motion.div variants={staggerContainer} className="flex flex-wrap gap-2">
+                  {EVERYDAY_QUICK_STARTERS.map((item) => {
+                    const QuickIcon =
+                      item.id === 'write'
+                        ? PenLine
+                        : item.id === 'plan'
+                          ? Calendar
+                          : item.id === 'explain'
+                            ? Lightbulb
+                            : UtensilsCrossed;
+                    return (
+                      <motion.button
+                        key={item.id}
+                        type="button"
+                        variants={fadeSlideItem}
+                        whileHover={{
+                          y: -2,
+                          scale: 1.03,
+                          boxShadow: '0 8px 20px rgba(109, 40, 217, 0.14)',
+                        }}
+                        whileTap={{ scale: 0.94 }}
+                        transition={VESPER_BOUNCE_SPRING}
+                        onClick={() => {
+                          if (atQuotaLimit) {
+                            if (isSignedIn) {
+                              onOpenBilling();
+                            } else {
+                              onRequireSignIn('Guest limit reached (10/10 messages in 24h). Sign in with Google for 50 free monthly messages!');
+                            }
+                            return;
+                          }
+                          onSendMessage(item.prompt);
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] rounded-full text-xs font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
+                      >
+                        <QuickIcon className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                        <span>{item.label}</span>
+                      </motion.button>
+                    );
+                  })}
+                </motion.div>
+
+                {/* Starter Prompts */}
+                <motion.div variants={fadeSlideItem} className="space-y-2.5">
+                  <span className="block text-xs font-medium text-[#645E78] dark:text-[#9E97B5]">
+                    Try asking
+                  </span>
+                  <motion.div
+                    variants={staggerContainer}
+                    className="divide-y divide-black/[0.05] dark:divide-white/[0.07] rounded-3xl ios-glass-card overflow-hidden"
+                  >
+                    {activeWrap.starterPrompts.map((prompt) => (
+                      <motion.button
+                        key={prompt}
+                        type="button"
+                        variants={fadeSlideItem}
+                        whileHover={{ x: 3 }}
+                        whileTap={{ scale: 0.99 }}
+                        transition={VESPER_SPRING}
+                        onClick={() => {
+                          if (atQuotaLimit) {
+                            if (isSignedIn) {
+                              onOpenBilling();
+                            } else {
+                              onRequireSignIn('Guest limit reached (10/10 messages in 24h). Sign in with Google for 50 free monthly messages!');
+                            }
+                            return;
+                          }
+                          onSendMessage(prompt);
+                        }}
+                        className="w-full flex items-center justify-between gap-4 px-4 py-3.5 min-h-[52px] text-left text-sm text-[#1E1930] dark:text-[#E5E0F5] hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors"
+                      >
+                        <span className="leading-snug">{prompt}</span>
+                        <ArrowUp
+                          className="w-4 h-4 rotate-45 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
+                          aria-hidden="true"
+                        />
+                      </motion.button>
+                    ))}
+                  </motion.div>
                 </motion.div>
               </motion.div>
-            </motion.div>
+            )
           ) : (
             <div className={settings.compactDensity ? 'space-y-4' : 'space-y-6'}>
               {activeStory && (
@@ -801,13 +944,65 @@ export function ChatView({
             )}
           </AnimatePresence>
 
-          <div
+          <AnimatePresence>
+            {attachMenuOpen && (
+              <motion.div
+                ref={attachMenuRef}
+                key="attach-menu"
+                initial={{ opacity: 0, y: 8, scale: 0.92 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 6, scale: 0.94 }}
+                transition={VESPER_BOUNCE_SPRING}
+                className="pointer-events-auto absolute right-1 bottom-[calc(100%+5px)] w-44 rounded-2xl ios-glass border p-1.5 shadow-2xl z-30 space-y-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachMenuOpen(false);
+                    cameraInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors text-left"
+                >
+                  <Camera className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                  <span>Camera</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachMenuOpen(false);
+                    photoInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors text-left"
+                >
+                  <ImageIcon className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                  <span>Photos</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachMenuOpen(false);
+                    fileInputRef.current?.click();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors text-left"
+                >
+                  <FolderOpen className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                  <span>Files</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          <motion.div
+            initial={{ opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, ease: VESPER_EASE }}
             onClick={(e) => {
               if ((e.target as HTMLElement).closest('button, a, input, textarea')) return;
               textareaRef.current?.focus();
             }}
             className="relative pointer-events-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
           >
+            {showPrismIntro && <span aria-hidden="true" className="vesper-prism-ring !m-0" />}
             {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
             {isSignedIn && (usage.state === 'warning' || usage.state === 'limit') && (
               <div className="flex items-center justify-between gap-3 px-2.5 py-1.5 rounded-xl bg-amber-500/10 dark:bg-amber-400/10 text-xs text-amber-800 dark:text-amber-200 tabular-nums">
@@ -927,32 +1122,50 @@ export function ChatView({
                 </AnimatePresence>
 
                 <input
-                  ref={fileInputRef}
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+                <input
+                  ref={photoInputRef}
                   type="file"
                   accept="image/*"
                   onChange={handleFileChange}
                   className="hidden"
                 />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".pdf,.txt,.md,.csv,.json,.js,.ts,.tsx,.py,.html,.css,image/*"
+                  onChange={handleFileChange}
+                  className="hidden"
+                />
+
                 <motion.button
                   type="button"
+                  data-attach-menu-trigger="true"
                   whileHover={{ scale: 1.06 }}
                   whileTap={{ scale: 0.92 }}
                   transition={VESPER_BOUNCE_SPRING}
                   onClick={() => {
-                    if (!isSignedIn) {
-                      onRequireSignIn('Sign in with Google to attach images. Incognito Chat is text-only (10 messages / 24h).');
+                    if (authReady && !isSignedIn) {
+                      onRequireSignIn('Sign in with Google to attach files. Incognito Chat is text-only (10 messages / 24h).');
                       return;
                     }
-                    fileInputRef.current?.click();
+                    setAttachMenuOpen((prev) => !prev);
                   }}
-                  aria-label={isSignedIn ? 'Attach image' : 'Sign in to attach image'}
-                  title={isSignedIn ? 'Attach image' : 'Incognito Chat is text-only · Sign in to attach images'}
-                  className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl transition-colors ${isSignedIn
+                  aria-label={isSignedIn ? 'Attach file' : 'Sign in to attach file'}
+                  aria-expanded={attachMenuOpen}
+                  title={isSignedIn ? 'Attach image, photo, or file' : 'Incognito Chat is text-only · Sign in to attach files'}
+                  className={`min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl transition-colors ${!authReady || isSignedIn
                     ? 'text-[#645E78] dark:text-[#9E97B5] hover:bg-[#F3EFFD] dark:hover:bg-[#231D3A] hover:text-[#6D28D9] dark:hover:text-[#A78BFA]'
                     : 'text-[#645E78]/45 dark:text-[#9E97B5]/45 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                 >
-                  <ImagePlus className="w-4 h-4" aria-hidden="true" />
+                  <Paperclip className="w-4 h-4" aria-hidden="true" />
                 </motion.button>
               </div>
             </div>
@@ -972,12 +1185,18 @@ export function ChatView({
                   className="px-1 flex items-center gap-2"
                 >
                   <div className="relative inline-flex items-center gap-2 p-1.5 pr-2.5 rounded-xl bg-[#F4F1FA] dark:bg-[#1D192B] border border-[#E5DFF3] dark:border-[#2C2642]">
-                    <img
-                      src={attachment.previewUrl}
-                      alt={attachment.name}
-                      referrerPolicy="no-referrer"
-                      className="w-9 h-9 rounded-lg object-cover"
-                    />
+                    {attachment.mimeType.startsWith('image/') ? (
+                      <img
+                        src={attachment.previewUrl}
+                        alt={attachment.name}
+                        referrerPolicy="no-referrer"
+                        className="w-9 h-9 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-lg bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#C4B5FD] flex items-center justify-center shrink-0">
+                        <FileText className="w-4 h-4" aria-hidden="true" />
+                      </div>
+                    )}
                     <span className="text-xs text-[#14111E] dark:text-[#F4F2FA] max-w-[160px] truncate">
                       {attachment.name}
                     </span>
@@ -1062,7 +1281,7 @@ export function ChatView({
                 </motion.button>
               )}
             </div>
-          </div>
+          </motion.div>
         </div>
       </div>
 
