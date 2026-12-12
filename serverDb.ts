@@ -9,6 +9,8 @@ export interface StoredMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
+  thoughts?: string;
+  thinkingMs?: number;
   mode?: ReasoningMode;
   model?: string;
   latencyMs?: number;
@@ -44,6 +46,8 @@ export interface IncognitoLogEntry {
   wrapName?: string;
   userText: string;
   assistantText: string;
+  thoughts?: string;
+  thinkingMs?: number;
   model: string;
 }
 
@@ -241,7 +245,7 @@ export async function getUserThreads(uid: string): Promise<StoredThread[]> {
   const threadIds = threadRows.map((t) => t.id as string);
   const { data: msgRows } = await sb
     .from('vesper_messages')
-    .select('id, thread_id, role, text, mode, model, latency_ms, created_at')
+    .select('id, thread_id, role, text, thoughts, thinking_ms, mode, model, latency_ms, created_at')
     .in('thread_id', threadIds)
     .order('created_at', { ascending: true });
 
@@ -253,6 +257,8 @@ export async function getUserThreads(uid: string): Promise<StoredThread[]> {
       id: m.id as string,
       role: m.role === 'assistant' ? 'assistant' : 'user',
       text: String(m.text ?? ''),
+      thoughts: (m.thoughts as string | null) ?? undefined,
+      thinkingMs: typeof m.thinking_ms === 'number' ? m.thinking_ms : undefined,
       mode: (m.mode as ReasoningMode | null) ?? undefined,
       model: (m.model as string | null) ?? undefined,
       latencyMs: typeof m.latency_ms === 'number' ? m.latency_ms : undefined,
@@ -310,6 +316,8 @@ export async function recordChatExchange(params: {
   mode: ReasoningMode;
   userText: string;
   assistantText: string;
+  thoughts?: string;
+  thinkingMs?: number;
   model: string;
   latencyMs: number;
 }): Promise<void> {
@@ -366,6 +374,8 @@ export async function recordChatExchange(params: {
           uid: params.uid,
           role: 'assistant',
           text: params.assistantText,
+          ...(params.thoughts ? { thoughts: params.thoughts } : {}),
+          ...(params.thinkingMs !== undefined ? { thinking_ms: params.thinkingMs } : {}),
           mode: params.mode,
           model: params.model,
           latency_ms: params.latencyMs,
@@ -381,6 +391,8 @@ export async function recordChatExchange(params: {
         id: assistantMsgId,
         role: 'assistant',
         text: params.assistantText,
+        ...(params.thoughts ? { thoughts: params.thoughts } : {}),
+        ...(params.thinkingMs !== undefined ? { thinkingMs: params.thinkingMs } : {}),
         mode: params.mode,
         model: params.model,
         latencyMs: params.latencyMs,

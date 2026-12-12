@@ -909,9 +909,13 @@ async function startServer() {
     let emittedAnyDelta = false;
 
     for (const cfg of fallbackConfigs) {
+      const canThink = mode !== 'instant';
       const config = {
         ...(trimmedSystem ? { systemInstruction: trimmedSystem } : {}),
-        thinkingConfig: { thinkingLevel: cfg.thinkingLevel },
+        thinkingConfig: {
+          thinkingLevel: cfg.thinkingLevel,
+          includeThoughts: canThink,
+        },
       };
 
       for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
@@ -925,16 +929,43 @@ async function startServer() {
           });
 
           let fullStreamed = '';
+          let fullThoughts = '';
+          let firstThoughtAt: number | null = null;
+          let firstAnswerAt: number | null = null;
           for await (const chunk of responseStream) {
-            const delta = chunk.text ?? '';
-            if (delta) {
-              emittedAnyDelta = true;
-              fullStreamed += delta;
-              res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
+            const parts = chunk.candidates?.[0]?.content?.parts;
+            if (Array.isArray(parts) && parts.length > 0) {
+              for (const part of parts) {
+                const partText = typeof part.text === 'string' ? part.text : '';
+                if (!partText) continue;
+                if (part.thought && canThink) {
+                  if (firstThoughtAt === null) firstThoughtAt = Date.now();
+                  emittedAnyDelta = true;
+                  fullThoughts += partText;
+                  res.write(`data: ${JSON.stringify({ type: 'thought', text: partText })}\n\n`);
+                } else if (!part.thought) {
+                  if (firstAnswerAt === null) firstAnswerAt = Date.now();
+                  emittedAnyDelta = true;
+                  fullStreamed += partText;
+                  res.write(`data: ${JSON.stringify({ type: 'delta', text: partText })}\n\n`);
+                }
+              }
+            } else {
+              const delta = chunk.text ?? '';
+              if (delta) {
+                if (firstAnswerAt === null) firstAnswerAt = Date.now();
+                emittedAnyDelta = true;
+                fullStreamed += delta;
+                res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
+              }
             }
           }
 
           const latencyMs = Date.now() - startedAt;
+          const thinkingMs =
+            firstThoughtAt !== null
+              ? Math.max(0, (firstAnswerAt ?? Date.now()) - firstThoughtAt)
+              : undefined;
           const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
           void recordChatExchange({
             uid: authedUser?.uid,
@@ -949,6 +980,8 @@ async function startServer() {
             mode,
             userText: lastUserMsg,
             assistantText: fullStreamed,
+            ...(fullThoughts ? { thoughts: fullThoughts } : {}),
+            ...(thinkingMs !== undefined ? { thinkingMs } : {}),
             model: cfg.model,
             latencyMs,
           });
@@ -958,6 +991,7 @@ async function startServer() {
               type: 'done',
               model: cfg.model,
               latencyMs,
+              ...(thinkingMs !== undefined ? { thinkingMs } : {}),
               ...(updatedGuestQuota ? { guestQuota: updatedGuestQuota } : {}),
             })}\n\n`,
           );
@@ -1026,6 +1060,46 @@ async function startServer() {
         lastErr = err;
         const formatted = formatGeminiError(err);
         console.warn(`[Vesper] Enhance failed on key #${keyIdx + 1} (HTTP ${formatted.status}); trying next key...`);
+      }
+    }
+
+    const formatted = formatGeminiError(lastErr);
+    res.status(formatted.status).json({ error: formatted.message });
+  });
+
+  app.post('/api/birthday-wish', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { nickname?: unknown };
+    const safeNickname =
+      typeof body.nickname === 'string' ? body.nickname.trim().slice(0, 60) : '';
+
+    const apiKeys = getApiKeys();
+    if (apiKeys.length === 0) {
+      res.status(503).json({ error: 'Birthday wish engine offline.' });
+      return;
+    }
+
+    const prompt = `Write a genuine, warm, thoughtful birthday wish from Vesper AI${
+      safeNickname ? ` to ${safeNickname}` : ''
+    }. Length MUST be between 110 and 200 words across 2 short paragraphs. Keep it human, witty, and grounded — no generic clichés, no emojis, no markdown headings, and no mention of gifts or rewards. Output ONLY the wish text.`;
+
+    let lastErr: unknown = null;
+    for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+      try {
+        const ai = createAiClient(apiKeys[keyIdx]);
+        const response = await ai.models.generateContent({
+          model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
+          contents: prompt,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        });
+        const wish = (response.text ?? '').trim();
+        if (wish) {
+          res.json({ wish });
+          return;
+        }
+      } catch (err) {
+        lastErr = err;
       }
     }
 

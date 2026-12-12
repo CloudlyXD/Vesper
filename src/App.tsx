@@ -14,6 +14,7 @@ import { SidebarSlideIcon } from './components/WrapIcon';
 import type {
   AppSettings,
   BillingCycle,
+  BirthdayReward,
   ChatMessage,
   ChatThread,
   MessageAttachment,
@@ -22,6 +23,7 @@ import type {
   ReasoningMode,
   RoleplayStory,
   TabId,
+  VesperNotification,
   WrapPersona,
 } from './types';
 import {
@@ -59,6 +61,7 @@ import {
 } from './lib/guestFingerprint';
 import { BillingView } from './components/BillingView';
 import { ChatView, resetPrismIntro } from './components/ChatView';
+import { NotificationBell } from './components/NotificationBell';
 import { RoleplayView } from './components/RoleplayView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
@@ -72,6 +75,12 @@ const HIDE_SIDEBAR_ON_ROLEPLAY = true;
 const getRpAgeGateKey = (uid?: string | null) =>
   uid ? `vesper.rpAgeGate.v1:${uid}` : 'vesper.rpAgeGate.guest.v1';
 
+const getPersonalizationKey = (uid?: string | null) =>
+  uid ? `${STORAGE_KEYS.personalization}:${uid}` : `${STORAGE_KEYS.personalization}:guest`;
+
+const getNotificationsKey = (uid?: string | null) =>
+  uid ? `${STORAGE_KEYS.notifications}:${uid}` : `${STORAGE_KEYS.notifications}:guest`;
+
 const STORAGE_KEYS = {
   threads: 'vesper.threads.v1',
   incognitoThreads: 'vesper.incognito.threads.v1',
@@ -80,10 +89,74 @@ const STORAGE_KEYS = {
   wraps: 'vesper.wraps.v1',
   rpCharacters: 'vesper.rpCharacters.v1',
   personalization: 'vesper.personalization.v1',
+  notifications: 'vesper.notifications.v2',
   settings: 'vesper.settings.v1',
   theme: 'vesper.theme.v1',
   activeThreadId: 'vesper.activeThread.v1',
 };
+
+function buildDefaultNotifications(): VesperNotification[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'welcome-early-access',
+      title: 'Roleplay Theater (Beta)',
+      preview: 'Interactive multi-character scenes & custom worlds are unlocked.',
+      detail:
+        'Early Access gives you preview access to Roleplay Theater stories, custom character casting, and upcoming Veloris 1.5 voice & Canvas upgrades before wider launch.',
+      category: 'early_access',
+      createdAt: now,
+      read: false,
+      badge: 'Early Access',
+    },
+    {
+      id: 'veloris-thinking-modes',
+      title: 'Veloris 1.0 · Thinking Modes',
+      preview: 'Switch Instant, Balanced, or Deep response depth in one tap.',
+      detail:
+        'Instant answers right away without overhead. Balanced and Deep unlock Veloris 1.0 internal thought steps so you can inspect reasoning progress live before the final answer.',
+      category: 'feature',
+      createdAt: now - 18 * 60 * 1000,
+      read: false,
+      badge: 'Response Depth',
+    },
+    {
+      id: 'voice-dictation-ready',
+      title: 'Live Voice Input',
+      preview: 'Tap the mic in the composer for real-time speech-to-text.',
+      detail:
+        'Speak naturally in English or mixed phrases — Vesper streams live audio levels and transcribes directly into your message box without leaving the keyboard.',
+      category: 'feature',
+      createdAt: now - 2 * 60 * 60 * 1000,
+      read: false,
+      badge: 'Voice',
+    },
+  ];
+}
+
+function saveNotificationsForAccount(items: VesperNotification[], uid?: string | null) {
+  try {
+    window.localStorage.setItem(getNotificationsKey(uid), JSON.stringify(items.slice(0, 40)));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadNotificationsForAccount(uid?: string | null): VesperNotification[] {
+  const key = getNotificationsKey(uid);
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {
+    // Ignore malformed JSON
+  }
+  const seeded = buildDefaultNotifications();
+  saveNotificationsForAccount(seeded, uid);
+  return seeded;
+}
 
 function loadJson<T>(key: string, fallback: T): T {
   try {
@@ -119,9 +192,25 @@ export default function App() {
   const [settings, setSettings] = useState<AppSettings>(() =>
     loadJson<AppSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
   );
-  const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() =>
-    loadJson<PersonalizationPrefs>(STORAGE_KEYS.personalization, DEFAULT_PERSONALIZATION),
-  );
+  const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() => {
+    try {
+      const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
+      return loadJson<PersonalizationPrefs>(
+        getPersonalizationKey(lastUid),
+        DEFAULT_PERSONALIZATION,
+      );
+    } catch {
+      return DEFAULT_PERSONALIZATION;
+    }
+  });
+  const [notifications, setNotifications] = useState<VesperNotification[]>(() => {
+    try {
+      const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
+      return loadNotificationsForAccount(lastUid);
+    } catch {
+      return buildDefaultNotifications();
+    }
+  });
   const [customCharacters, setCustomCharacters] = useState<RoleplayStory[]>(() =>
     loadJson<RoleplayStory[]>(STORAGE_KEYS.rpCharacters, []),
   );
@@ -160,8 +249,17 @@ export default function App() {
     setRpAgeChecked(false);
     try {
       setRpAgeVerified(window.localStorage.getItem(getRpAgeGateKey(user?.uid)) === '1');
+      setPersonalization(
+        loadJson<PersonalizationPrefs>(
+          getPersonalizationKey(user?.uid),
+          DEFAULT_PERSONALIZATION,
+        ),
+      );
+      setNotifications(loadNotificationsForAccount(user?.uid));
     } catch {
       setRpAgeVerified(false);
+      setPersonalization(DEFAULT_PERSONALIZATION);
+      setNotifications(buildDefaultNotifications());
     }
   }, [user?.uid]);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -250,11 +348,14 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEYS.personalization, JSON.stringify(personalization));
+      window.localStorage.setItem(
+        getPersonalizationKey(user?.uid),
+        JSON.stringify(personalization),
+      );
     } catch {
       // Ignore quota errors
     }
-  }, [personalization]);
+  }, [personalization, user?.uid]);
 
   useEffect(() => {
     try {
@@ -387,7 +488,11 @@ export default function App() {
                 setSettings((prev) => ({ ...prev, ...data.settings }));
               }
               if (data.personalization && Object.keys(data.personalization).length > 0) {
-                setPersonalization((prev) => ({ ...prev, ...data.personalization }));
+                setPersonalization({ ...DEFAULT_PERSONALIZATION, ...data.personalization });
+                if (Array.isArray(data.personalization.notifications)) {
+                  setNotifications(data.personalization.notifications);
+                  saveNotificationsForAccount(data.personalization.notifications, user.uid);
+                }
               }
             })
             .catch(() => {
@@ -568,6 +673,16 @@ export default function App() {
   const activePlanId: PlanId = profile?.planId ?? 'starter';
   const messagesUsed = profile?.messagesUsed ?? 0;
   const messageQuota = profile?.messageQuota ?? 50;
+  const activeBirthdayReward =
+    personalization.birthdayReward && Date.now() < personalization.birthdayReward.expiresAt
+      ? personalization.birthdayReward
+      : null;
+  const birthdayBonusCredits = activeBirthdayReward?.bonusCredits ?? 0;
+  const deepPassesRemaining = activeBirthdayReward?.deepPassesRemaining ?? 0;
+  const effectiveUserQuota = messageQuota + birthdayBonusCredits;
+  const effectiveGuestQuota = guestQuota.limit + birthdayBonusCredits;
+  const canUseModeWithReward = (mode: ReasoningMode) =>
+    canUseReasoningMode(activePlanId, mode) || (mode === 'deep' && deepPassesRemaining > 0);
 
   const openSignInPrompt = (reason?: string) => {
     setAuthReason(reason);
@@ -736,7 +851,7 @@ export default function App() {
   const handleChangeThreadMode = (mode: ReasoningMode) => {
     const target = visibleThread;
     if (!target) return;
-    if (!canUseReasoningMode(activePlanId, mode)) {
+    if (!canUseModeWithReward(mode)) {
       setActiveTab('billing');
       return;
     }
@@ -926,19 +1041,23 @@ export default function App() {
       const decoder = new TextDecoder();
       let buffer = '';
       let accumulated = '';
+      let accumulatedThoughts = '';
       let doneMeta: { model?: string; latencyMs?: number } | null = null;
       let deltaRafId = 0;
 
       const flushDelta = () => {
         deltaRafId = 0;
         const snapshot = accumulated;
+        const thoughtSnapshot = accumulatedThoughts;
         setThreads((prev) =>
           prev.map((t) =>
             t.id === threadWithUser.id
               ? {
                 ...t,
                 messages: t.messages.map((m) =>
-                  m.id === assistantMsgId ? { ...m, text: snapshot } : m,
+                  m.id === assistantMsgId
+                    ? { ...m, text: snapshot, ...(thoughtSnapshot ? { thoughts: thoughtSnapshot } : {}) }
+                    : m,
                 ),
               }
               : t,
@@ -963,15 +1082,21 @@ export default function App() {
 
             try {
               const event = JSON.parse(jsonStr) as {
-                type: 'delta' | 'done' | 'error';
+                type: 'delta' | 'thought' | 'done' | 'error';
                 text?: string;
                 model?: string;
                 latencyMs?: number;
+                thinkingMs?: number;
                 error?: string;
                 guestQuota?: GuestQuotaStatus;
               };
 
-              if (event.type === 'delta' && event.text) {
+              if (event.type === 'thought' && event.text) {
+                accumulatedThoughts += event.text;
+                if (!deltaRafId) {
+                  deltaRafId = requestAnimationFrame(flushDelta);
+                }
+              } else if (event.type === 'delta' && event.text) {
                 accumulated += event.text;
                 if (!deltaRafId) {
                   deltaRafId = requestAnimationFrame(flushDelta);
@@ -986,6 +1111,7 @@ export default function App() {
                   setGuestQuota(event.guestQuota);
                 }
                 const finalSnapshot = accumulated;
+                const finalThoughts = accumulatedThoughts;
                 setThreads((prev) =>
                   prev.map((t) =>
                     t.id === threadWithUser.id
@@ -996,6 +1122,8 @@ export default function App() {
                             ? {
                               ...m,
                               text: finalSnapshot,
+                              ...(finalThoughts ? { thoughts: finalThoughts } : {}),
+                              ...(event.thinkingMs !== undefined ? { thinkingMs: event.thinkingMs } : {}),
                               model: event.model,
                               latencyMs: event.latencyMs,
                             }
@@ -1097,20 +1225,33 @@ export default function App() {
         openSignInPrompt('Image attachments require signing in with Google. Incognito Chat supports 10 text-only messages per 24h.');
         return;
       }
-      if (guestQuota.remaining <= 0) {
+      if (guestQuota.used >= effectiveGuestQuota) {
         openSignInPrompt('Incognito Chat quota reached (10/10 text messages in 24h). Sign in with Google for 50 free messages/month!');
         return;
       }
     }
 
-    if (profile && !canSendMessage(profile.messagesUsed, profile.messageQuota)) {
+    if (profile && !canSendMessage(profile.messagesUsed, effectiveUserQuota)) {
       setActiveTab('billing');
       return;
     }
 
-    const safeMode: ReasoningMode = canUseReasoningMode(activePlanId, baseThread.mode)
+    const safeMode: ReasoningMode = canUseModeWithReward(baseThread.mode)
       ? baseThread.mode
       : 'balanced';
+    if (
+      safeMode === 'deep' &&
+      !canUseReasoningMode(activePlanId, 'deep') &&
+      activeBirthdayReward &&
+      activeBirthdayReward.deepPassesRemaining > 0
+    ) {
+      handleUpdatePersonalization({
+        birthdayReward: {
+          ...activeBirthdayReward,
+          deepPassesRemaining: activeBirthdayReward.deepPassesRemaining - 1,
+        },
+      });
+    }
     const effectiveBase = safeMode !== baseThread.mode ? { ...baseThread, mode: safeMode } : baseThread;
 
     const now = Date.now();
@@ -1157,7 +1298,7 @@ export default function App() {
       openSignInPrompt('Sign in with Google to regenerate responses.');
       return;
     }
-    if (profile && !canSendMessage(profile.messagesUsed, profile.messageQuota)) {
+    if (profile && !canSendMessage(profile.messagesUsed, effectiveUserQuota)) {
       setActiveTab('billing');
       return;
     }
@@ -1290,6 +1431,106 @@ export default function App() {
             'X-Guest-Fingerprint': getBrowserFingerprint(),
           },
         }).catch(() => { });
+      });
+    }
+  };
+
+  const handleMarkNotificationRead = (id: string) => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+      saveNotificationsForAccount(next, user?.uid);
+      handleUpdatePersonalization({ notifications: next });
+      return next;
+    });
+  };
+
+  const handleMarkAllNotificationsRead = () => {
+    setNotifications((prev) => {
+      const next = prev.map((n) => (n.read ? n : { ...n, read: true }));
+      saveNotificationsForAccount(next, user?.uid);
+      handleUpdatePersonalization({ notifications: next });
+      return next;
+    });
+  };
+
+  const handleDismissNotification = (id: string) => {
+    setNotifications((prev) => {
+      const next = prev.filter((n) => n.id !== id);
+      saveNotificationsForAccount(next, user?.uid);
+      handleUpdatePersonalization({ notifications: next });
+      return next;
+    });
+  };
+
+  const handleClaimBirthdayReward = (reward: BirthdayReward) => {
+    handleUpdatePersonalization({ birthdayReward: reward });
+    const now = Date.now();
+    const expiryLabel = new Date(reward.expiresAt).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+    });
+
+    const earned: VesperNotification[] = [];
+
+    if (reward.bonusCredits > 0) {
+      earned.push({
+        id: `bday-credits-${reward.year}`,
+        title: `+${reward.bonusCredits} Bonus Message Credits`,
+        preview: `Extra quota added through ${expiryLabel}.`,
+        detail: `Your Birthday Vault added +${reward.bonusCredits} extra messages on top of your regular daily quota until ${expiryLabel}. Applied automatically in Vesper Chat and Roleplay Theater.`,
+        category: 'reward',
+        createdAt: now,
+        read: false,
+        badge: `+${reward.bonusCredits} Credits`,
+      });
+    }
+
+    if (reward.deepPassesRemaining > 0) {
+      earned.push({
+        id: `bday-deep-${reward.year}`,
+        title: `${reward.deepPassesRemaining} Free Deep Reasoning Passes`,
+        preview: 'Unlock extended multi-step thinking in Response Depth.',
+        detail: `Each pass lets you switch Response Depth to "Deep" on Veloris 1.0 even on Starter — unlocking longer internal reasoning chains for coding, math, and tough questions. Valid until ${expiryLabel}.`,
+        category: 'feature',
+        createdAt: now,
+        read: false,
+        badge: `${reward.deepPassesRemaining}x Deep Passes`,
+      });
+    }
+
+    if (reward.discountPercent && reward.promoCode) {
+      earned.push({
+        id: `bday-promo-${reward.year}`,
+        title: `${reward.discountPercent}% Off Vesper Plus Unlocked`,
+        preview: `Apply code ${reward.promoCode} in Billing before ${expiryLabel}.`,
+        detail: `Birthday Founders Pass: saves ${reward.discountPercent}% on upgrading to or renewing Vesper Plus using promo code ${reward.promoCode}. Active through ${expiryLabel}.`,
+        category: 'reward',
+        createdAt: now,
+        read: false,
+        badge: reward.promoCode,
+      });
+    }
+
+    if (reward.earlyAccess) {
+      earned.push({
+        id: `bday-early-access-${reward.year}`,
+        title: 'Early Access Labs Unlocked',
+        preview: 'Priority access to upcoming Vesper preview features.',
+        detail: `Early Access puts your account on the first wave for upcoming Veloris 1.5 preview reasoning, live Voice transcription upgrades, Canvas editing, and experimental Roleplay Theater worlds.`,
+        category: 'early_access',
+        createdAt: now,
+        read: false,
+        badge: 'Early Access',
+      });
+    }
+
+    if (earned.length > 0) {
+      const earnedIds = new Set(earned.map((item) => item.id));
+      setNotifications((prev) => {
+        const next = [...earned, ...prev.filter((item) => !earnedIds.has(item.id))];
+        saveNotificationsForAccount(next, user?.uid);
+        handleUpdatePersonalization({ birthdayReward: reward, notifications: next });
+        return next;
       });
     }
   };
@@ -1429,7 +1670,7 @@ export default function App() {
         />
 
         {/* Floating Glass Header on mobile, full-width frosted Glass Header on PC */}
-        <header className="absolute top-2.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] z-30">
+        <header className="absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] z-30">
           {/* Zone 1: Brand Title + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0">
             {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
@@ -1475,8 +1716,16 @@ export default function App() {
           {/* Zone 2: Spacer (PC navigation lives in Sidebar & Settings) */}
           <div className="hidden md:block md:flex-1" aria-hidden="true" />
 
-          {/* Zone 3: Single Primary Action */}
-          <div className="shrink-0">
+          {/* Zone 3: Notification Bell (Chat only) + Single Primary Action */}
+          <div className="shrink-0 flex items-center gap-1.5 md:gap-2">
+            {activeTab === 'chat' && (
+              <NotificationBell
+                notifications={notifications}
+                onMarkRead={handleMarkNotificationRead}
+                onMarkAllRead={handleMarkAllNotificationsRead}
+                onDismiss={handleDismissNotification}
+              />
+            )}
             {activeTab === 'billing' ? (
               <motion.button
                 type="button"
@@ -1527,309 +1776,316 @@ export default function App() {
           </div>
         </header>
 
-      {/* Main Workspace */}
-      <main className="relative flex-1 min-h-0 flex overflow-hidden">
-        {activeThread && !(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
-          <Sidebar
-            threads={generalThreads}
-            activeThreadId={activeThread.id}
-            activeTab={activeTab}
-            profile={profile}
-            isSignedIn={Boolean(user)}
-            authReady={authReady}
-            onSelectTab={(tab) => {
-              if (tab === 'roleplay') {
-                setActiveRpThreadId(null);
-              }
-              setActiveTab(tab);
-            }}
-            onSelectThread={(id) => {
-              userInteractedThreadRef.current = true;
-              setThreads((prev) =>
-                prev.filter(
-                  (t) =>
-                    t.id === id ||
-                    isRoleplayThread(t) ||
-                    t.messages.length > 0 ||
-                    (t.messageCount ?? 0) > 0,
-                ),
-              );
-              setActiveThreadId(id);
-              setActiveTab('chat');
-            }}
-            onNewThread={() => handleNewThread()}
-            onTogglePin={handleTogglePinThread}
-            onDeleteThread={handleDeleteThread}
-            onOpenSettings={() => setActiveTab('settings')}
-            onRequireSignIn={openSignInPrompt}
-            onSignOut={handleSignOut}
-            mobileOpen={mobileDrawerOpen}
-            desktopOpen={activeTab === 'chat' && desktopSidebarOpen}
-            isOnEmptyNewChat={isOnEmptyNewChat}
-            onCloseMobile={() => setMobileDrawerOpen(false)}
-          />
-        )}
-
-        <AnimatePresence mode="wait" initial={false}>
-          {activeTab === 'chat' && activeThread && (
-            <motion.div
-              key="tab-chat"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.22, ease: VESPER_EASE }}
-              className="flex-1 min-w-0 h-full"
-            >
-              <ChatView
-                thread={activeThread}
-                activeWrap={activeWrap}
-                activeStory={null}
-                nickname={personalization.nickname}
-                settings={settings}
-                isStreaming={isStreaming}
-                loadingMessages={loadingMessages}
-                planId={activePlanId}
-                messagesUsed={user ? messagesUsed : guestQuota.used}
-                messageQuota={user ? messageQuota : guestQuota.limit}
-                isSignedIn={Boolean(user)}
-                authReady={authReady}
-                getIdToken={getIdToken}
-                onRequireSignIn={openSignInPrompt}
-                onOpenBilling={() => setActiveTab('billing')}
-                onOpenRoleplay={() => {
+        {/* Main Workspace */}
+        <main className="relative flex-1 min-h-0 flex overflow-hidden">
+          {activeThread && !(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
+            <Sidebar
+              threads={generalThreads}
+              activeThreadId={activeThread.id}
+              activeTab={activeTab}
+              profile={profile}
+              isSignedIn={Boolean(user)}
+              authReady={authReady}
+              onSelectTab={(tab) => {
+                if (tab === 'roleplay') {
                   setActiveRpThreadId(null);
-                  setActiveTab('roleplay');
-                }}
-                onSendMessage={handleSendMessage}
-                onStopStreaming={handleStopStreaming}
-                onRegenerateLast={handleRegenerateLast}
-                onChangeMode={handleChangeThreadMode}
-              />
-            </motion.div>
-          )}
-
-          {activeTab === 'roleplay' && rpAgeVerified && (
-            <motion.div
-              key="tab-roleplay"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.22, ease: VESPER_EASE }}
-              className="flex-1 min-w-0 h-full"
-            >
-              <RoleplayView
-                customCharacters={customCharacters}
-                rpThreads={rpThreads}
-                activeRpThread={activeRpThread}
-                planId={activePlanId}
-                onStartStory={handleStartRoleplayStory}
-                onResumeRpThread={(id) => setActiveRpThreadId(id)}
-                onDeleteRpThread={handleDeleteThread}
-                onExitRpThread={() => setActiveRpThreadId(null)}
-                onCreateCharacter={handleCreateCharacter}
-                onDeleteCharacter={handleDeleteCharacter}
-                onOpenBilling={() => setActiveTab('billing')}
-                renderRpChat={(rpThread) => {
-                  const story =
-                    allStories.find(
-                      (s) => s.id === (rpThread.storyId ?? rpThread.wrapId),
-                    ) ?? null;
-                  return (
-                    <ChatView
-                      thread={rpThread}
-                      activeWrap={activeWrap}
-                      activeStory={story}
-                      nickname={personalization.nickname}
-                      settings={settings}
-                      isStreaming={isStreaming}
-                      loadingMessages={loadingMessages}
-                      planId={activePlanId}
-                      messagesUsed={user ? messagesUsed : guestQuota.used}
-                      messageQuota={user ? messageQuota : guestQuota.limit}
-                      isSignedIn={Boolean(user)}
-                      authReady={authReady}
-                      getIdToken={getIdToken}
-                      onRequireSignIn={openSignInPrompt}
-                      onOpenBilling={() => setActiveTab('billing')}
-                      onOpenRoleplay={() => setActiveRpThreadId(null)}
-                      onSendMessage={handleSendMessage}
-                      onStopStreaming={handleStopStreaming}
-                      onRegenerateLast={handleRegenerateLast}
-                      onChangeMode={handleChangeThreadMode}
-                    />
-                  );
-                }}
-              />
-            </motion.div>
-          )}
-
-          {activeTab === 'billing' && (
-            <motion.div
-              key="tab-billing"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.22, ease: VESPER_EASE }}
-              className="flex-1 min-w-0 h-full"
-            >
-              <BillingView
-                profile={profile}
-                invoices={invoices}
-                customWrapCount={customCharacters.length}
-                loadingCloud={loadingCloud}
-                isSignedIn={Boolean(user)}
-                onRequireSignIn={openSignInPrompt}
-                onConfirmPlanChange={handleConfirmPlanChange}
-              />
-            </motion.div>
-          )}
-
-          {activeTab === 'settings' && (
-            <motion.div
-              key="tab-settings"
-              initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.22, ease: VESPER_EASE }}
-              className="flex-1 min-w-0 h-full"
-            >
-              <SettingsView
-                settings={settings}
-                personalization={personalization}
-                threads={threads}
-                profile={profile}
-                isSignedIn={Boolean(user)}
-                onRequireSignIn={openSignInPrompt}
-                onSignOut={handleSignOut}
-                onOpenBilling={() => setActiveTab('billing')}
-                onUpdateSettings={handleUpdateSettings}
-                onUpdatePersonalization={handleUpdatePersonalization}
-                onResetWorkspace={handleResetWorkspace}
-              />
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </main>
-
-      {/* Google Sign-In Gate Sheet */}
-      <AuthSheet
-        open={authSheetOpen}
-        onClose={() => setAuthSheetOpen(false)}
-        onSignInWithGoogle={signInWithGoogle}
-        signingIn={signingIn}
-        authError={authError}
-        reason={authReason}
-      />
-
-      {/* One-Time Per-Account / Incognito Roleplay Age Gate */}
-      <AnimatePresence>
-        {activeTab === 'roleplay' && !rpAgeVerified && (
-          <div
-            className="fixed inset-0 z-[70] flex items-center justify-center p-4"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="rp-age-gate-title"
-          >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              transition={{ duration: 0.2, ease: VESPER_EASE }}
-              className="fixed inset-0 bg-[#14111E]/55 dark:bg-black/75 backdrop-blur-md"
+                }
+                setActiveTab(tab);
+              }}
+              onSelectThread={(id) => {
+                userInteractedThreadRef.current = true;
+                setThreads((prev) =>
+                  prev.filter(
+                    (t) =>
+                      t.id === id ||
+                      isRoleplayThread(t) ||
+                      t.messages.length > 0 ||
+                      (t.messageCount ?? 0) > 0,
+                  ),
+                );
+                setActiveThreadId(id);
+                setActiveTab('chat');
+              }}
+              onNewThread={() => handleNewThread()}
+              onTogglePin={handleTogglePinThread}
+              onDeleteThread={handleDeleteThread}
+              onOpenSettings={() => setActiveTab('settings')}
+              onRequireSignIn={openSignInPrompt}
+              onSignOut={handleSignOut}
+              mobileOpen={mobileDrawerOpen}
+              desktopOpen={activeTab === 'chat' && desktopSidebarOpen}
+              isOnEmptyNewChat={isOnEmptyNewChat}
+              onCloseMobile={() => setMobileDrawerOpen(false)}
             />
-            <motion.div
-              initial={{ opacity: 0, scale: 0.92, y: 12 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.94, y: 8 }}
-              transition={VESPER_BOUNCE_SPRING}
-              className="relative z-10 w-full max-w-md rounded-[28px] ios-glass-composer p-6 shadow-2xl space-y-5"
+          )}
+
+          <AnimatePresence mode="wait" initial={false}>
+            {activeTab === 'chat' && activeThread && (
+              <motion.div
+                key="tab-chat"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22, ease: VESPER_EASE }}
+                className="flex-1 min-w-0 h-full"
+              >
+                <ChatView
+                  thread={activeThread}
+                  activeWrap={activeWrap}
+                  activeStory={null}
+                  nickname={personalization.nickname}
+                  birthday={personalization.birthday}
+                  birthdayReward={personalization.birthdayReward}
+                  deepPassesRemaining={deepPassesRemaining}
+                  onClaimBirthdayReward={handleClaimBirthdayReward}
+                  settings={settings}
+                  isStreaming={isStreaming}
+                  loadingMessages={loadingMessages}
+                  planId={activePlanId}
+                  messagesUsed={user ? messagesUsed : guestQuota.used}
+                  messageQuota={user ? effectiveUserQuota : effectiveGuestQuota}
+                  isSignedIn={Boolean(user)}
+                  authReady={authReady}
+                  getIdToken={getIdToken}
+                  onRequireSignIn={openSignInPrompt}
+                  onOpenBilling={() => setActiveTab('billing')}
+                  onOpenRoleplay={() => {
+                    setActiveRpThreadId(null);
+                    setActiveTab('roleplay');
+                  }}
+                  onSendMessage={handleSendMessage}
+                  onStopStreaming={handleStopStreaming}
+                  onRegenerateLast={handleRegenerateLast}
+                  onChangeMode={handleChangeThreadMode}
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'roleplay' && rpAgeVerified && (
+              <motion.div
+                key="tab-roleplay"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22, ease: VESPER_EASE }}
+                className="flex-1 min-w-0 h-full"
+              >
+                <RoleplayView
+                  customCharacters={customCharacters}
+                  rpThreads={rpThreads}
+                  activeRpThread={activeRpThread}
+                  planId={activePlanId}
+                  onStartStory={handleStartRoleplayStory}
+                  onResumeRpThread={(id) => setActiveRpThreadId(id)}
+                  onDeleteRpThread={handleDeleteThread}
+                  onExitRpThread={() => setActiveRpThreadId(null)}
+                  onCreateCharacter={handleCreateCharacter}
+                  onDeleteCharacter={handleDeleteCharacter}
+                  onOpenBilling={() => setActiveTab('billing')}
+                  renderRpChat={(rpThread) => {
+                    const story =
+                      allStories.find(
+                        (s) => s.id === (rpThread.storyId ?? rpThread.wrapId),
+                      ) ?? null;
+                    return (
+                      <ChatView
+                        thread={rpThread}
+                        activeWrap={activeWrap}
+                        activeStory={story}
+                        nickname={personalization.nickname}
+                        birthday={personalization.birthday}
+                        birthdayReward={personalization.birthdayReward}
+                        deepPassesRemaining={deepPassesRemaining}
+                        onClaimBirthdayReward={handleClaimBirthdayReward}
+                        settings={settings}
+                        isStreaming={isStreaming}
+                        loadingMessages={loadingMessages}
+                        planId={activePlanId}
+                        messagesUsed={user ? messagesUsed : guestQuota.used}
+                        messageQuota={user ? effectiveUserQuota : effectiveGuestQuota}
+                        isSignedIn={Boolean(user)}
+                        authReady={authReady}
+                        getIdToken={getIdToken}
+                        onRequireSignIn={openSignInPrompt}
+                        onOpenBilling={() => setActiveTab('billing')}
+                        onOpenRoleplay={() => setActiveRpThreadId(null)}
+                        onSendMessage={handleSendMessage}
+                        onStopStreaming={handleStopStreaming}
+                        onRegenerateLast={handleRegenerateLast}
+                        onChangeMode={handleChangeThreadMode}
+                      />
+                    );
+                  }}
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'billing' && (
+              <motion.div
+                key="tab-billing"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22, ease: VESPER_EASE }}
+                className="flex-1 min-w-0 h-full"
+              >
+                <BillingView
+                  profile={profile}
+                  invoices={invoices}
+                  customWrapCount={customCharacters.length}
+                  loadingCloud={loadingCloud}
+                  isSignedIn={Boolean(user)}
+                  onRequireSignIn={openSignInPrompt}
+                  onConfirmPlanChange={handleConfirmPlanChange}
+                />
+              </motion.div>
+            )}
+
+            {activeTab === 'settings' && (
+              <motion.div
+                key="tab-settings"
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.22, ease: VESPER_EASE }}
+                className="flex-1 min-w-0 h-full"
+              >
+                <SettingsView
+                  settings={settings}
+                  personalization={personalization}
+                  threads={threads}
+                  profile={profile}
+                  isSignedIn={Boolean(user)}
+                  onRequireSignIn={openSignInPrompt}
+                  onSignOut={handleSignOut}
+                  onOpenBilling={() => setActiveTab('billing')}
+                  onUpdateSettings={handleUpdateSettings}
+                  onUpdatePersonalization={handleUpdatePersonalization}
+                  onResetWorkspace={handleResetWorkspace}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </main>
+
+        {/* Google Sign-In Gate Sheet */}
+        <AuthSheet
+          open={authSheetOpen}
+          onClose={() => setAuthSheetOpen(false)}
+          onSignInWithGoogle={signInWithGoogle}
+          signingIn={signingIn}
+          authError={authError}
+          reason={authReason}
+        />
+
+        {/* One-Time Per-Account / Incognito Roleplay Age Gate */}
+        <AnimatePresence>
+          {activeTab === 'roleplay' && !rpAgeVerified && (
+            <div
+              className="fixed inset-0 z-[70] flex items-center justify-center p-4"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="rp-age-gate-title"
             >
-              <div className="flex items-start gap-3.5">
-                <div className="w-11 h-11 rounded-2xl bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 flex items-center justify-center shrink-0">
-                  <ShieldAlert className="w-5 h-5" aria-hidden="true" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <h2
-                      id="rp-age-gate-title"
-                      className="text-lg font-semibold text-[#14111E] dark:text-[#F4F2FA] tracking-tight"
-                    >
-                      Roleplay Theater
-                    </h2>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-800 dark:bg-amber-400/18 dark:text-amber-300 border border-amber-500/25">
-                      18+
-                    </span>
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.2, ease: VESPER_EASE }}
+                className="fixed inset-0 bg-[#14111E]/55 dark:bg-black/75 backdrop-blur-md"
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.92, y: 12 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.94, y: 8 }}
+                transition={VESPER_BOUNCE_SPRING}
+                className="relative z-10 w-full max-w-md rounded-[28px] ios-glass-composer p-6 shadow-2xl space-y-5"
+              >
+                <div className="flex items-start gap-3.5">
+                  <div className="w-11 h-11 rounded-2xl bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 flex items-center justify-center shrink-0">
+                    <ShieldAlert className="w-5 h-5" aria-hidden="true" />
                   </div>
-                  <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
-                    {user ? `Account verification · ${user.email || user.displayName}` : 'Incognito session verification'}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <h2
+                        id="rp-age-gate-title"
+                        className="text-lg font-semibold text-[#14111E] dark:text-[#F4F2FA] tracking-tight"
+                      >
+                        Roleplay Theater
+                      </h2>
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-amber-500/15 text-amber-800 dark:bg-amber-400/18 dark:text-amber-300 border border-amber-500/25">
+                        18+
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
+                      {user ? `Account verification · ${user.email || user.displayName}` : 'Incognito session verification'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.08] p-3.5 space-y-2 text-[13px] text-[#4A4361] dark:text-[#C5BEDB] leading-relaxed">
+                  <p>
+                    Roleplay Theater features fictional AI-driven characters and dramatic, mature storytelling themes.
+                  </p>
+                  <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
+                    All characters and scenarios are fictional. By continuing, you confirm you meet the age requirement and understand AI responses are generated dynamically.
                   </p>
                 </div>
-              </div>
 
-              <div className="rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.05] dark:border-white/[0.08] p-3.5 space-y-2 text-[13px] text-[#4A4361] dark:text-[#C5BEDB] leading-relaxed">
-                <p>
-                  Roleplay Theater features fictional AI-driven characters and dramatic, mature storytelling themes.
-                </p>
-                <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                  All characters and scenarios are fictional. By continuing, you confirm you meet the age requirement and understand AI responses are generated dynamically.
-                </p>
-              </div>
+                <label className="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={rpAgeChecked}
+                    onChange={(e) => setRpAgeChecked(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 rounded accent-[#6D28D9] cursor-pointer shrink-0"
+                  />
+                  <span className="text-xs sm:text-[13px] text-[#14111E] dark:text-[#F4F2FA] leading-snug">
+                    I confirm I am 18 years or older and agree to the Roleplay Theater guidelines.
+                  </span>
+                </label>
 
-              <label className="flex items-start gap-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={rpAgeChecked}
-                  onChange={(e) => setRpAgeChecked(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 rounded accent-[#6D28D9] cursor-pointer shrink-0"
-                />
-                <span className="text-xs sm:text-[13px] text-[#14111E] dark:text-[#F4F2FA] leading-snug">
-                  I confirm I am 18 years or older and agree to the Roleplay Theater guidelines.
-                </span>
-              </label>
-
-              <div className="flex items-center justify-end gap-2.5 pt-1">
-                <motion.button
-                  type="button"
-                  whileHover={{ scale: 1.02 }}
-                  whileTap={{ scale: 0.96 }}
-                  transition={VESPER_BOUNCE_SPRING}
-                  onClick={() => {
-                    setActiveRpThreadId(null);
-                    setActiveTab('chat');
-                  }}
-                  className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.13] transition-colors"
-                >
-                  Go Back
-                </motion.button>
-                <motion.button
-                  type="button"
-                  disabled={!rpAgeChecked}
-                  whileHover={rpAgeChecked ? { scale: 1.02 } : undefined}
-                  whileTap={rpAgeChecked ? { scale: 0.96 } : undefined}
-                  transition={VESPER_BOUNCE_SPRING}
-                  onClick={() => {
-                    try {
-                      window.localStorage.setItem(getRpAgeGateKey(user?.uid), '1');
-                    } catch {
-                      // Ignore storage errors
-                    }
-                    setRpAgeVerified(true);
-                    setMobileDrawerOpen(false);
-                  }}
-                  className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors ${
-                    rpAgeChecked
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <motion.button
+                    type="button"
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.96 }}
+                    transition={VESPER_BOUNCE_SPRING}
+                    onClick={() => {
+                      setActiveRpThreadId(null);
+                      setActiveTab('chat');
+                    }}
+                    className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.13] transition-colors"
+                  >
+                    Go Back
+                  </motion.button>
+                  <motion.button
+                    type="button"
+                    disabled={!rpAgeChecked}
+                    whileHover={rpAgeChecked ? { scale: 1.02 } : undefined}
+                    whileTap={rpAgeChecked ? { scale: 0.96 } : undefined}
+                    transition={VESPER_BOUNCE_SPRING}
+                    onClick={() => {
+                      try {
+                        window.localStorage.setItem(getRpAgeGateKey(user?.uid), '1');
+                      } catch {
+                        // Ignore storage errors
+                      }
+                      setRpAgeVerified(true);
+                      setMobileDrawerOpen(false);
+                    }}
+                    className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors ${rpAgeChecked
                       ? 'ios-plum-button text-white'
                       : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#8E87A3] dark:text-[#645E78] cursor-not-allowed'
-                  }`}
-                >
-                  Enter Roleplay Theater
-                </motion.button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
-    </div>
+                      }`}
+                  >
+                    Enter Roleplay Theater
+                  </motion.button>
+                </div>
+              </motion.div>
+            </div>
+          )}
+        </AnimatePresence>
+      </div>
     </MotionConfig >
   );
 }

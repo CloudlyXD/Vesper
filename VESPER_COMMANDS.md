@@ -23,6 +23,15 @@ Flip `HIDE_SIDEBAR_ON_ROLEPLAY = false` in `src/App.tsx` to show the sidebar ins
 ### `/removebutton`
 Remove the temporary `<` and `>` circular frosted-glass welcome-preview buttons (`ChevronLeft` / `ChevronRight`), `heroPreviewIdx` state, and `getAllWelcomePreviews` usage from `src/components/ChatView.tsx` (and `getAllWelcomePreviews` from `src/utils/welcome.ts`), keeping only the live `dynamicWelcome` greeting.
 
+### `/removedividers`
+Flip `SHOW_THOUGHT_DIVIDERS = false` in `src/components/ThinkingBlock.tsx` to remove the top & bottom hairline dividers around `ThinkingBlock`.
+
+### `/bdaytest`
+Flip `FORCE_BIRTHDAY_PREVIEW = true` (or back to `false`) in `src/utils/welcome.ts` to preview/test the Birthday Welcome + Interactive Gift Unlock anytime.
+
+### `/nukechangebd`
+Flip `SHOW_BIRTHDAY_RESET_TEST_BUTTON = false` (or remove the temporary Reset button) in `src/components/SettingsView.tsx` once birthday lock testing is done.
+
 ---
 
 ## Redo Flags
@@ -33,3 +42,6 @@ Remove the temporary `<` and `>` circular frosted-glass welcome-preview buttons 
 | `SHOW_SIDEBAR_NEW_CHAT_BUTTON` | `src/components/Sidebar.tsx` | `false` | Hides duplicate `New` button in Sidebar header (`true` = show button) |
 | `SHOW_MODEL_TAGS_IN_REASONING` | `src/components/ChatView.tsx` | `false` | Hides Gemini model tags in Reasoning Depth picker (`true` = show tags) |
 | `MINIMAL_NEW_CHAT_HERO` | `src/components/ChatView.tsx` | `true` | Claude-style minimalist New Chat welcome (`false` = restore quick-starter pills & Try Asking card) |
+| `SHOW_THOUGHT_DIVIDERS` | `src/components/ThinkingBlock.tsx` | `true` | Shows hairline dividers around `ThinkingBlock` (`false` = remove dividers) |
+| `SHOW_BIRTHDAY_RESET_TEST_BUTTON` | `src/components/SettingsView.tsx` | `true` | Shows temporary `Reset` button next to locked birthday for testing (`false` = remove) |
+| `ENABLE_BIRTHDAY_CARD_TILT` | `src/components/BirthdayGiftBox.tsx` | `false` | Disables tilt wobble when tapping the sealed birthday card (`true` = restore tilt) |

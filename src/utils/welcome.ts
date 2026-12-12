@@ -1,6 +1,6 @@
 const LINES = {
   birthday: [
-    'Happy birthday, {name}. Got you nothing.',
+    'Happy birthday, {name}. Glad you’re here.',
     "It's your birthday. I'm free all day.",
   ],
   firstVisit: [
@@ -130,6 +130,25 @@ export function getWelcome({
 
 const VISIT_META_KEY = 'vesper.visitMeta.v1';
 
+/**
+ * /bdaytest — Flip to true to preview the birthday greeting + interactive gift box anytime.
+ */
+export const FORCE_BIRTHDAY_PREVIEW = false;
+
+export function getTodayMmDd(now: Date = new Date()): string {
+  return (
+    String(now.getMonth() + 1).padStart(2, '0') +
+    '-' +
+    String(now.getDate()).padStart(2, '0')
+  );
+}
+
+export function isTodayBirthday(birthday?: string | null, now: Date = new Date()): boolean {
+  if (FORCE_BIRTHDAY_PREVIEW) return true;
+  if (!birthday) return false;
+  return birthday.trim() === getTodayMmDd(now);
+}
+
 interface VisitMeta {
   lastVisitIso: string;
   lastDayKey: string;
@@ -137,7 +156,7 @@ interface VisitMeta {
   streak: number;
 }
 
-export function getDynamicWelcomeForSession(name?: string): string {
+export function getDynamicWelcomeForSession(name?: string, birthday?: string | null): string {
   const now = new Date();
   const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   let lastVisit: Date | null = null;
@@ -180,6 +199,7 @@ export function getDynamicWelcomeForSession(name?: string): string {
     lastVisit,
     visitCount,
     streak,
+    birthday: isTodayBirthday(birthday, now) ? getTodayMmDd(now) : null,
   });
 }
 

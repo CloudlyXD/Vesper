@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { motion } from 'motion/react';
+import { createPortal } from 'react-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { ChevronRight, CreditCard, Download, LogOut, RotateCcw } from 'lucide-react';
 import { VESPER_BOUNCE_SPRING, scrollReveal } from '../utils/motion';
 import type {
@@ -34,6 +35,213 @@ interface IosToggleRowProps {
   description: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+}
+
+const SHOW_BIRTHDAY_RESET_TEST_BUTTON = true;
+
+const BIRTHDAY_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+];
+
+function formatBirthdayDisplay(mmdd?: string): string {
+  if (!mmdd) return '';
+  const [m, d] = mmdd.split('-');
+  const monthLabel = BIRTHDAY_MONTHS[Number(m) - 1];
+  if (!monthLabel || !d) return mmdd;
+  return `${monthLabel} ${Number(d)}`;
+}
+
+function BirthdayControl({
+  birthday,
+  birthYear,
+  lockedUntil,
+  onConfirm,
+  onReset,
+}: {
+  birthday?: string;
+  birthYear?: number;
+  lockedUntil?: number;
+  onConfirm: (mmdd: string, year: number) => void;
+  onReset: () => void;
+}) {
+  const [draftMonth, setDraftMonth] = useState(() => birthday?.split('-')[0] ?? '');
+  const [draftDay, setDraftDay] = useState(() => birthday?.split('-')[1] ?? '');
+  const [draftYear, setDraftYear] = useState(() => (birthYear ? String(birthYear) : ''));
+  const [warningOpen, setWarningOpen] = useState(false);
+
+  const currentYear = new Date().getFullYear();
+  const isLocked = Boolean(birthday && lockedUntil && Date.now() < lockedUntil);
+  const canConfirm =
+    Boolean(draftMonth && draftDay && draftYear) &&
+    (`${draftMonth}-${draftDay}` !== birthday || Number(draftYear) !== birthYear);
+
+  if (isLocked) {
+    return (
+      <div className="flex flex-col items-center justify-start gap-2 min-h-[72px]">
+        <span className="inline-flex items-center px-3.5 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09] text-xs font-medium text-[#4A4361] dark:text-[#C5BEDB]">
+          {formatBirthdayDisplay(birthday)}
+          {birthYear ? `, ${birthYear}` : ''}
+        </span>
+        {SHOW_BIRTHDAY_RESET_TEST_BUTTON && (
+          <button
+            type="button"
+            onClick={() => {
+              setDraftMonth('');
+              setDraftDay('');
+              setDraftYear('');
+              onReset();
+            }}
+            className="px-2.5 py-1 rounded-full text-[11px] font-medium bg-rose-500/12 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 transition-colors"
+          >
+            Reset
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const candidateMmdd = `${draftMonth}-${draftDay}`;
+  const candidateYear = Number(draftYear);
+
+  return (
+    <>
+      <div className="flex flex-col items-center justify-start gap-2.5 min-h-[72px]">
+        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-black/[0.04] dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.09]">
+          <select
+            aria-label="Birth month"
+            value={draftMonth}
+            onChange={(e) => setDraftMonth(e.target.value)}
+            className="bg-transparent text-xs font-medium text-[#14111E] dark:text-[#F4F2FA] focus:outline-none cursor-pointer pr-1 [&>option]:bg-white [&>option]:dark:bg-[#1E1A2E]"
+          >
+            <option value="">Month</option>
+            {BIRTHDAY_MONTHS.map((label, i) => {
+              const val = String(i + 1).padStart(2, '0');
+              return (
+                <option key={val} value={val}>
+                  {label}
+                </option>
+              );
+            })}
+          </select>
+          <span className="text-xs text-[#645E78]/50 dark:text-[#9E97B5]/50 select-none">
+            ·
+          </span>
+          <select
+            aria-label="Birth day"
+            value={draftDay}
+            onChange={(e) => setDraftDay(e.target.value)}
+            className="bg-transparent text-xs font-medium text-[#14111E] dark:text-[#F4F2FA] focus:outline-none cursor-pointer px-0.5 tabular-nums [&>option]:bg-white [&>option]:dark:bg-[#1E1A2E]"
+          >
+            <option value="">Day</option>
+            {Array.from({ length: 31 }).map((_, i) => {
+              const val = String(i + 1).padStart(2, '0');
+              return (
+                <option key={val} value={val}>
+                  {i + 1}
+                </option>
+              );
+            })}
+          </select>
+          <span className="text-xs text-[#645E78]/50 dark:text-[#9E97B5]/50 select-none">
+            ·
+          </span>
+          <select
+            aria-label="Birth year"
+            value={draftYear}
+            onChange={(e) => setDraftYear(e.target.value)}
+            className="bg-transparent text-xs font-medium text-[#14111E] dark:text-[#F4F2FA] focus:outline-none cursor-pointer pl-0.5 tabular-nums [&>option]:bg-white [&>option]:dark:bg-[#1E1A2E]"
+          >
+            <option value="">Year</option>
+            {Array.from({ length: currentYear - 1939 }).map((_, i) => {
+              const yr = currentYear - i;
+              return (
+                <option key={yr} value={String(yr)}>
+                  {yr}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+
+        <motion.button
+          type="button"
+          disabled={!canConfirm}
+          whileHover={canConfirm ? { scale: 1.03 } : undefined}
+          whileTap={canConfirm ? { scale: 0.94 } : undefined}
+          transition={VESPER_BOUNCE_SPRING}
+          onClick={() => {
+            if (canConfirm) setWarningOpen(true);
+          }}
+          className={`px-4 py-1.5 rounded-full text-xs font-semibold transition-all ${
+            canConfirm
+              ? 'ios-plum-button text-white cursor-pointer'
+              : 'bg-black/[0.06] dark:bg-white/[0.07] text-[#645E78]/60 dark:text-[#9E97B5]/50 cursor-not-allowed'
+          }`}
+        >
+          Confirm
+        </motion.button>
+      </div>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {warningOpen && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/20 dark:bg-black/35"
+                onClick={() => setWarningOpen(false)}
+              >
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.94, y: 10 }}
+                  animate={{ opacity: 1, scale: 1, y: 0 }}
+                  exit={{ opacity: 0, scale: 0.96, y: 6 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-[340px] rounded-[24px] ios-glass-composer border p-5 shadow-2xl space-y-4"
+                >
+                  <div className="space-y-1.5">
+                    <h3 className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                      Save birthday as {formatBirthdayDisplay(candidateMmdd)}
+                      {candidateYear ? `, ${candidateYear}` : ''}?
+                    </h3>
+                    <p className="text-xs text-[#4A4361] dark:text-[#B9B2CE] leading-relaxed">
+                      Once confirmed, your birthday cannot be changed for 12 months.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setWarningOpen(false)}
+                      className="px-3.5 py-2 rounded-xl text-xs font-medium text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
+                    >
+                      Cancel
+                    </button>
+                    <motion.button
+                      type="button"
+                      whileHover={{ scale: 1.02 }}
+                      whileTap={{ scale: 0.96 }}
+                      transition={VESPER_BOUNCE_SPRING}
+                      onClick={() => {
+                        onConfirm(candidateMmdd, candidateYear);
+                        setWarningOpen(false);
+                      }}
+                      className="px-4 py-2 rounded-xl text-xs font-semibold ios-plum-button text-white"
+                    >
+                      Confirm
+                    </motion.button>
+                  </div>
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
+    </>
+  );
 }
 
 function IosToggleRow({
@@ -265,6 +473,37 @@ export function SettingsView({
                 }}
                 placeholder="Your first name or nickname (optional)"
                 className="w-full h-10 px-3.5 rounded-xl text-sm bg-white/65 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:border-[#6D28D9] focus:outline-none transition-colors"
+              />
+            </div>
+
+            <div className="flex flex-col items-center text-center gap-3 px-4 py-4">
+              <div>
+                <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                  Birthday
+                </p>
+                <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
+                  So Vesper knows when to wish you
+                </p>
+              </div>
+              <BirthdayControl
+                birthday={personalization.birthday}
+                birthYear={personalization.birthYear}
+                lockedUntil={personalization.birthdayLockedUntil}
+                onConfirm={(mmdd, year) =>
+                  onUpdatePersonalization({
+                    birthday: mmdd,
+                    birthYear: year,
+                    birthdayLockedUntil: Date.now() + 365 * 24 * 60 * 60 * 1000,
+                  })
+                }
+                onReset={() =>
+                  onUpdatePersonalization({
+                    birthday: undefined,
+                    birthYear: undefined,
+                    birthdayLockedUntil: undefined,
+                    birthdayReward: null,
+                  })
+                }
               />
             </div>
 

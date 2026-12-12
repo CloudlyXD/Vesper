@@ -12,10 +12,38 @@ export type SubscriptionStatus = 'active' | 'trialing' | 'canceled';
 
 export type ChatVibe = 'natural' | 'concise' | 'playful' | 'thoughtful';
 
+export interface BirthdayReward {
+  year: number;
+  variant: 'boost_pack' | 'founders_pass';
+  claimedAt: number;
+  expiresAt: number;
+  bonusCredits: number;
+  deepPassesRemaining: number;
+  discountPercent?: number;
+  promoCode?: string;
+  earlyAccess: boolean;
+}
+
 export interface PersonalizationPrefs {
   nickname: string;
   chatVibe: ChatVibe;
   rpRichNarration: boolean;
+  birthday?: string; // "MM-DD"
+  birthYear?: number;
+  birthdayLockedUntil?: number;
+  birthdayReward?: BirthdayReward | null;
+  notifications?: VesperNotification[];
+}
+
+export interface VesperNotification {
+  id: string;
+  title: string;
+  preview: string;
+  detail: string;
+  category: 'reward' | 'early_access' | 'feature' | 'system';
+  createdAt: number;
+  read: boolean;
+  badge?: string;
 }
 
 export interface AiModelOption {
@@ -78,6 +106,8 @@ export interface ChatMessage {
   text: string;
   createdAt: number;
   attachment?: MessageAttachment;
+  thoughts?: string;
+  thinkingMs?: number;
   model?: string;
   latencyMs?: number;
   mode?: ReasoningMode;

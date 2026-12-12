@@ -9,8 +9,8 @@ import type {
 export const AI_MODELS: AiModelOption[] = [
   {
     id: 'wrap-general',
-    name: 'Veloris',
-    tagline: 'Warm, sharp, and human — built for everyday conversations, writing, and fresh ideas.',
+    name: 'Veloris 1.0',
+    tagline: 'Most efficient for everyday tasks.',
     badge: 'Active',
     comingSoon: false,
   },
@@ -18,20 +18,6 @@ export const AI_MODELS: AiModelOption[] = [
     id: 'model-horizon',
     name: 'Vesper Horizon',
     tagline: 'Extended deep reasoning for complex research, life planning, and long documents.',
-    badge: 'Coming Soon',
-    comingSoon: true,
-  },
-  {
-    id: 'model-spark',
-    name: 'Vesper Spark',
-    tagline: 'Ultra-fast creative studio tuned for storytelling, visual brainstorming, and rapid drafts.',
-    badge: 'Coming Soon',
-    comingSoon: true,
-  },
-  {
-    id: 'model-echo',
-    name: 'Vesper Echo',
-    tagline: 'Conversational voice-first companion with adaptive long-term memory.',
     badge: 'Coming Soon',
     comingSoon: true,
   },

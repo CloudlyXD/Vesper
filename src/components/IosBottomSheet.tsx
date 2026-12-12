@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AnimatePresence,
   motion,
@@ -7,11 +7,12 @@ import {
   useTransform,
   type PanInfo,
 } from 'motion/react';
-import { X } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
 
 interface IosBottomSheetProps {
   open: boolean;
   onClose: () => void;
+  onBack?: () => void;
   title: string;
   subtitle?: string;
   children: ReactNode;
@@ -20,6 +21,7 @@ interface IosBottomSheetProps {
 export function IosBottomSheet({
   open,
   onClose,
+  onBack,
   title,
   subtitle,
   children,
@@ -27,9 +29,27 @@ export function IosBottomSheet({
   const dragControls = useDragControls();
   const y = useMotionValue(0);
   const backdropOpacity = useTransform(y, [0, 260], [1, 0.25]);
+  const contentMeasureRef = useRef<HTMLDivElement | null>(null);
+  const [contentHeight, setContentHeight] = useState<number | 'auto'>('auto');
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : true,
   );
+
+  useEffect(() => {
+    if (!open) {
+      setContentHeight('auto');
+      return;
+    }
+    const el = contentMeasureRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (el.offsetHeight > 0) {
+        setContentHeight(el.offsetHeight);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [open]);
 
   useEffect(() => {
     const mq = window.matchMedia('(max-width: 767px)');
@@ -107,8 +127,18 @@ export function IosBottomSheet({
                 <div className="w-10 h-1.5 rounded-full bg-[#14111E]/22 dark:bg-white/30" />
               </div>
 
-              <div className="flex items-start justify-between gap-4 px-5 pt-2 md:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
-                <div className="min-w-0">
+              <div className="flex items-center justify-between gap-3 px-5 pt-2 md:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
+                {onBack && (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    aria-label="Back"
+                    className="w-9 h-9 -ml-1.5 flex items-center justify-center rounded-full text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors shrink-0"
+                  >
+                    <ArrowLeft className="w-4.5 h-4.5" aria-hidden="true" />
+                  </button>
+                )}
+                <div className={`min-w-0 ${onBack ? 'flex-1 text-center' : ''}`}>
                   <h2 className="text-base sm:text-lg font-semibold text-[#14111E] dark:text-[#F4F2FA] tracking-tight">
                     {title}
                   </h2>
@@ -118,20 +148,22 @@ export function IosBottomSheet({
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={onClose}
-                  aria-label={`Close ${title}`}
-                  className="min-h-[44px] min-w-[44px] -mr-2 -mt-1 flex items-center justify-center rounded-full text-[#645E78] dark:text-[#9E97B5] hover:bg-[#F3F0FA] dark:hover:bg-[#211C33] transition-colors focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
-                >
-                  <X className="w-5 h-5" aria-hidden="true" />
-                </button>
+                {onBack && <span className="w-9 shrink-0" aria-hidden="true" />}
               </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto vesper-scroll px-5 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] md:pb-6">
-              {children}
-            </div>
+            <motion.div
+              animate={{ height: contentHeight }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+              className="overflow-y-auto vesper-scroll max-h-[calc(88vh-84px)]"
+            >
+              <div
+                ref={contentMeasureRef}
+                className="px-5 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] md:pb-6"
+              >
+                {children}
+              </div>
+            </motion.div>
           </motion.div>
         </div>
       )}

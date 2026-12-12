@@ -112,6 +112,10 @@ alter table public.vesper_accounts
   add column if not exists settings_json jsonb not null default '{}'::jsonb,
   add column if not exists personalization_json jsonb not null default '{}'::jsonb;
 
+alter table public.vesper_messages
+  add column if not exists thoughts text,
+  add column if not exists thinking_ms integer;
+
 -- Lock down all tables from public anon access (only server service_role key can read/write)
 alter table public.vesper_accounts enable row level security;
 alter table public.vesper_threads enable row level security;
