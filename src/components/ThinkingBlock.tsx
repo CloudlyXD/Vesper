@@ -119,7 +119,7 @@ export function ThinkingBlock({
             className="overflow-hidden"
           >
             <div className="mt-1.5 ml-1.5 pl-3.5 border-l border-[#6D28D9]/25 dark:border-[#A78BFA]/25 py-0.5 text-[13px] text-[#4A4361]/90 dark:text-[#B9B2CE]/90 leading-relaxed">
-              <MarkdownRenderer content={thoughts} />
+              <MarkdownRenderer content={thoughts} compact />
             </div>
           </motion.div>
         )}

@@ -71,6 +71,7 @@ import { Sidebar } from './components/Sidebar';
  * Flip `HIDE_SIDEBAR_ON_ROLEPLAY = false` to restore the sidebar trigger & drawer in Roleplay.
  */
 const HIDE_SIDEBAR_ON_ROLEPLAY = true;
+const SHOW_RP_AGE_GATE_ICON = false;
 
 const getRpAgeGateKey = (uid?: string | null) =>
   uid ? `vesper.rpAgeGate.v1:${uid}` : 'vesper.rpAgeGate.guest.v1';
@@ -246,6 +247,7 @@ export default function App() {
   const [rpAgeChecked, setRpAgeChecked] = useState(false);
 
   useEffect(() => {
+    if (!authReady) return;
     setRpAgeChecked(false);
     try {
       setRpAgeVerified(window.localStorage.getItem(getRpAgeGateKey(user?.uid)) === '1');
@@ -261,7 +263,7 @@ export default function App() {
       setPersonalization(DEFAULT_PERSONALIZATION);
       setNotifications(buildDefaultNotifications());
     }
-  }, [user?.uid]);
+  }, [user?.uid, authReady]);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [loadingCloud, setLoadingCloud] = useState(false);
@@ -488,7 +490,13 @@ export default function App() {
                 setSettings((prev) => ({ ...prev, ...data.settings }));
               }
               if (data.personalization && Object.keys(data.personalization).length > 0) {
-                setPersonalization({ ...DEFAULT_PERSONALIZATION, ...data.personalization });
+                const merged = { ...DEFAULT_PERSONALIZATION, ...data.personalization };
+                setPersonalization(merged);
+                try {
+                  window.localStorage.setItem(getPersonalizationKey(user.uid), JSON.stringify(merged));
+                } catch {
+                  // Ignore storage errors
+                }
                 if (Array.isArray(data.personalization.notifications)) {
                   setNotifications(data.personalization.notifications);
                   saveNotificationsForAccount(data.personalization.notifications, user.uid);
@@ -1286,9 +1294,240 @@ export default function App() {
     void runAssistantCompletion(withUser, wrap, assistantPlaceholder, userMsg);
   };
 
-  const handleSendMessage = (text: string, attachment?: MessageAttachment) => {
+  const runDebateStream = async (threadId: string, assistantMsgId: string, question: string) => {
+    setIsStreaming(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const updateDebateMsg = (updater: (msg: ChatMessage) => ChatMessage) => {
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                messages: t.messages.map((m) => (m.id === assistantMsgId ? updater(m) : m)),
+                updatedAt: Date.now(),
+              }
+            : t,
+        ),
+      );
+    };
+
+    try {
+      const res = await fetch('/api/debate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: question, rounds: 3 }),
+        signal: controller.signal,
+      });
+
+      if (!res.ok || !res.body) {
+        updateDebateMsg((m) => ({
+          ...m,
+          debate: m.debate
+            ? { ...m.debate, active: false, phase: 'error', statusText: 'Debate failed to start', error: 'Unable to reach debate engine.' }
+            : m.debate,
+        }));
+        return;
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split('\n');
+        buffer = lines.pop() ?? '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const jsonStr = trimmed.slice(5).trim();
+          if (!jsonStr) continue;
+          try {
+            const ev = JSON.parse(jsonStr);
+            if (ev.type === 'debate_status') {
+              updateDebateMsg((m) => ({
+                ...m,
+                debate: m.debate
+                  ? {
+                      ...m.debate,
+                      active: ev.phase !== 'done' && ev.phase !== 'error',
+                      phase: ev.phase,
+                      round: ev.round ?? m.debate.round,
+                      totalRounds: ev.totalRounds ?? m.debate.totalRounds,
+                      activeDebaterId: ev.activeDebaterId,
+                      targetDebaterId: ev.targetDebaterId,
+                      statusText: ev.statusText ?? m.debate.statusText,
+                      error: ev.error,
+                    }
+                  : m.debate,
+              }));
+            } else if (ev.type === 'debate_turn_start') {
+              updateDebateMsg((m) => ({
+                ...m,
+                debate: m.debate
+                  ? {
+                      ...m.debate,
+                      turns: [
+                        ...m.debate.turns,
+                        {
+                          id: ev.turnId,
+                          round: ev.round,
+                          debaterId: ev.debaterId,
+                          stance: ev.stance ?? 'opening',
+                          targetId: ev.targetId,
+                          content: '',
+                          status: 'thinking',
+                        },
+                      ],
+                    }
+                  : m.debate,
+              }));
+            } else if (ev.type === 'debate_turn_delta') {
+              updateDebateMsg((m) => ({
+                ...m,
+                debate: m.debate
+                  ? {
+                      ...m.debate,
+                      turns: m.debate.turns.map((turn) =>
+                        turn.id === ev.turnId
+                          ? { ...turn, status: 'streaming', content: turn.content + (ev.delta ?? '') }
+                          : turn,
+                      ),
+                    }
+                  : m.debate,
+              }));
+            } else if (ev.type === 'debate_turn_end') {
+              updateDebateMsg((m) => ({
+                ...m,
+                debate: m.debate
+                  ? {
+                      ...m.debate,
+                      turns: m.debate.turns.map((turn) =>
+                        turn.id === ev.turnId
+                          ? {
+                              ...turn,
+                              stance: ev.stance ?? turn.stance,
+                              status: ev.status ?? 'done',
+                            }
+                          : turn,
+                      ),
+                    }
+                  : m.debate,
+              }));
+            } else if (ev.type === 'delta') {
+              updateDebateMsg((m) => ({
+                ...m,
+                text: m.text + (ev.delta ?? ''),
+              }));
+            }
+          } catch {
+            // Ignore malformed SSE chunk
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        updateDebateMsg((m) => ({
+          ...m,
+          debate: m.debate
+            ? { ...m.debate, active: false, phase: 'error', statusText: 'Debate interrupted', error: 'Connection interrupted.' }
+            : m.debate,
+        }));
+      }
+    } finally {
+      abortRef.current = null;
+      setIsStreaming(false);
+    }
+  };
+
+  const handleSendMessage = (text: string, attachment?: MessageAttachment, debate?: boolean) => {
     if (!visibleThread || !activeWrap) return;
+    if (debate && !isRoleplayThread(visibleThread)) {
+      userInteractedThreadRef.current = true;
+      const now = Date.now();
+      const userMsg: ChatMessage = {
+        id: `msg-u-${now}`,
+        role: 'user',
+        text,
+        createdAt: now,
+        attachment,
+      };
+      const assistantMsgId = `msg-a-${now + 1}`;
+      const assistantPlaceholder: ChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        text: '',
+        createdAt: now + 1,
+        mode: visibleThread.mode,
+        debate: {
+          active: true,
+          phase: 'preparing',
+          round: 1,
+          totalRounds: 3,
+          statusText: 'Veloris, Drazen, Nyxara and Torvek are getting ready...',
+          turns: [],
+        },
+      };
+      const nextTitle =
+        visibleThread.messages.length === 0 ? text.slice(0, 48) || 'Debate' : visibleThread.title;
+      setThreads((prev) =>
+        prev.map((t) =>
+          t.id === visibleThread.id
+            ? {
+                ...t,
+                title: nextTitle,
+                messages: [...t.messages, userMsg, assistantPlaceholder],
+                updatedAt: now,
+              }
+            : t,
+        ),
+      );
+      void runDebateStream(visibleThread.id, assistantMsgId, text);
+      return;
+    }
     sendToThread(visibleThread, activeWrap, text, attachment);
+  };
+
+  const handleRedoDebate = (assistantMsgId: string) => {
+    if (!visibleThread || isStreaming) return;
+    const idx = visibleThread.messages.findIndex((m) => m.id === assistantMsgId);
+    if (idx <= 0) return;
+    const prevUser = [...visibleThread.messages.slice(0, idx)]
+      .reverse()
+      .find((m) => m.role === 'user');
+    if (!prevUser) return;
+
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === visibleThread.id
+          ? {
+              ...t,
+              messages: t.messages.map((m) =>
+                m.id === assistantMsgId
+                  ? {
+                      ...m,
+                      text: '',
+                      debate: {
+                        active: true,
+                        phase: 'preparing',
+                        round: 1,
+                        totalRounds: 3,
+                        statusText: 'Veloris, Drazen, Nyxara and Torvek are getting ready...',
+                        turns: [],
+                      },
+                    }
+                  : m,
+              ),
+            }
+          : t,
+      ),
+    );
+    void runDebateStream(visibleThread.id, assistantMsgId, prevUser.text);
   };
 
   const handleRegenerateLast = () => {
@@ -1538,6 +1777,11 @@ export default function App() {
   const handleUpdatePersonalization = (partial: Partial<PersonalizationPrefs>) => {
     setPersonalization((prev) => {
       const next = { ...prev, ...partial };
+      try {
+        window.localStorage.setItem(getPersonalizationKey(user?.uid), JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
       if (user) {
         void getIdToken().then((token) => {
           if (!token) return;
@@ -1682,7 +1926,7 @@ export default function App() {
                       setActiveTab('chat');
                       setDesktopSidebarOpen(true);
                     } else {
-                      setMobileDrawerOpen(true);
+                      setDesktopSidebarOpen((prev) => !prev);
                     }
                   } else {
                     setMobileDrawerOpen(true);
@@ -1782,7 +2026,7 @@ export default function App() {
             <Sidebar
               threads={generalThreads}
               activeThreadId={activeThread.id}
-              activeTab={activeTab}
+              activeTab={activeTab === 'roleplay' && !rpAgeVerified ? 'chat' : activeTab}
               profile={profile}
               isSignedIn={Boolean(user)}
               authReady={authReady}
@@ -1820,7 +2064,7 @@ export default function App() {
           )}
 
           <AnimatePresence mode="wait" initial={false}>
-            {activeTab === 'chat' && activeThread && (
+            {(activeTab === 'chat' || (activeTab === 'roleplay' && !rpAgeVerified)) && activeThread && (
               <motion.div
                 key="tab-chat"
                 initial={{ opacity: 0, y: 8 }}
@@ -1854,6 +2098,7 @@ export default function App() {
                     setActiveTab('roleplay');
                   }}
                   onSendMessage={handleSendMessage}
+                  onRedoDebate={handleRedoDebate}
                   onStopStreaming={handleStopStreaming}
                   onRegenerateLast={handleRegenerateLast}
                   onChangeMode={handleChangeThreadMode}
@@ -1992,19 +2237,21 @@ export default function App() {
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.2, ease: VESPER_EASE }}
-                className="fixed inset-0 bg-[#14111E]/55 dark:bg-black/75 backdrop-blur-md"
+                className="fixed inset-0 bg-[#14111E]/25 dark:bg-black/50 backdrop-blur-sm"
               />
               <motion.div
                 initial={{ opacity: 0, scale: 0.92, y: 12 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.94, y: 8 }}
                 transition={VESPER_BOUNCE_SPRING}
-                className="relative z-10 w-full max-w-md rounded-[28px] ios-glass-composer p-6 shadow-2xl space-y-5"
+                className="relative z-10 w-full max-w-md rounded-[28px] ios-glass-composer border p-6 shadow-2xl space-y-5"
               >
                 <div className="flex items-start gap-3.5">
-                  <div className="w-11 h-11 rounded-2xl bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 flex items-center justify-center shrink-0">
-                    <ShieldAlert className="w-5 h-5" aria-hidden="true" />
-                  </div>
+                  {SHOW_RP_AGE_GATE_ICON && (
+                    <div className="w-11 h-11 rounded-2xl bg-amber-500/15 dark:bg-amber-400/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 flex items-center justify-center shrink-0">
+                      <ShieldAlert className="w-5 h-5" aria-hidden="true" />
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <h2

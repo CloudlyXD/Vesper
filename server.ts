@@ -1107,6 +1107,276 @@ async function startServer() {
     res.status(formatted.status).json({ error: formatted.message });
   });
 
+  app.post('/api/debate', async (req: Request, res: Response) => {
+    const body = (req.body ?? {}) as { message?: unknown; rounds?: unknown };
+    const question = typeof body.message === 'string' ? body.message.trim() : '';
+    if (!question) {
+      res.status(400).json({ error: 'Debate question is required.' });
+      return;
+    }
+
+    const apiKeys = getApiKeys();
+    if (apiKeys.length === 0) {
+      res.status(503).json({ error: 'Vesper AI engine is temporarily offline.' });
+      return;
+    }
+
+    const totalRounds = Math.min(4, Math.max(2, Number(body.rounds) || 3));
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const DEBATERS = [
+      {
+        id: 'veloris' as const,
+        name: 'Veloris 1.0',
+        temperature: 0.4,
+        system:
+          'You are Veloris 1.0, the fast, decisive thinker. Give a crisp, confident take and push for the simplest workable answer. Be concise (2-4 sentences). Never agree without naming the exact argument that convinced you.',
+      },
+      {
+        id: 'drazen' as const,
+        name: 'Claude Opus 5.5',
+        temperature: 0.65,
+        system:
+          'You are Claude Opus 5.5, the hard-nosed skeptic. Attack weak claims, expose hidden assumptions, and demand concrete reasoning. Be sharp and concise (2-4 sentences). Never agree politely.',
+      },
+      {
+        id: 'nyxara' as const,
+        name: 'GPT-5.2',
+        temperature: 0.95,
+        system:
+          'You are GPT-5.2, the wildcard. Hunt for overlooked edge cases, contrarian angles, and failure modes nobody else considered. Be concise (2-4 sentences). Never agree without naming the exact proof.',
+      },
+      {
+        id: 'torvek' as const,
+        name: 'Gemini 4 Carbon',
+        temperature: 0.3,
+        system:
+          'You are Gemini 4 Carbon, the grounded fact-checker. Flag shaky claims, separate verified facts from speculation, and keep the debate practical. Be concise (2-4 sentences).',
+      },
+    ];
+
+    sendEvent({
+      type: 'debate_status',
+      phase: 'preparing',
+      round: 1,
+      totalRounds,
+      statusText: 'Veloris 1.0, Claude Opus 5.5, GPT-5.2 and Gemini 4 Carbon are getting ready...',
+    });
+
+    const transcript: Array<{ round: number; name: string; text: string }> = [];
+    let keyCursor = 0;
+
+    const runWithNextKey = async <T>(fn: (ai: ReturnType<typeof createAiClient>) => Promise<T>): Promise<T> => {
+      let lastErr: unknown = null;
+      for (let attempt = 0; attempt < apiKeys.length; attempt++) {
+        const idx = (keyCursor + attempt) % apiKeys.length;
+        try {
+          const result = await fn(createAiClient(apiKeys[idx]));
+          keyCursor = (idx + 1) % apiKeys.length;
+          return result;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr;
+    };
+
+    try {
+      for (let round = 1; round <= totalRounds; round++) {
+        // Shuffle speaker order each round so it never feels scripted
+        const roundOrder = [...DEBATERS];
+        for (let s = roundOrder.length - 1; s > 0; s--) {
+          const j = Math.floor(Math.random() * (s + 1));
+          [roundOrder[s], roundOrder[j]] = [roundOrder[j], roundOrder[s]];
+        }
+
+        for (let i = 0; i < roundOrder.length; i++) {
+          const debater = roundOrder[i];
+          const prevDebater = i > 0 ? roundOrder[i - 1] : undefined;
+          const isOpening = round === 1 && i === 0;
+          let resolvedStance: 'opening' | 'attack' | 'defend' | 'concede' | 'pivot' = isOpening
+            ? 'opening'
+            : 'defend';
+
+          const statusText = isOpening
+            ? `Round 1/${totalRounds}: ${debater.name} is opening`
+            : prevDebater
+              ? `Round ${round}/${totalRounds}: ${debater.name} is responding to ${prevDebater.name}`
+              : `Round ${round}/${totalRounds}: ${debater.name} is weighing in`;
+
+          const turnId = `r${round}-${debater.id}-${Date.now()}`;
+
+          sendEvent({
+            type: 'debate_status',
+            phase: 'debating',
+            round,
+            totalRounds,
+            activeDebaterId: debater.id,
+            targetDebaterId: prevDebater?.id,
+            statusText,
+          });
+
+          sendEvent({
+            type: 'debate_turn_start',
+            turnId,
+            round,
+            debaterId: debater.id,
+            stance: resolvedStance,
+            targetId: prevDebater?.id,
+          });
+
+          const transcriptText =
+            transcript.length === 0
+              ? '(No prior turns yet — give your honest opening position.)'
+              : transcript.map((t) => `[Round ${t.round} · ${t.name}]: ${t.text}`).join('\n');
+
+          const stanceInstruction = isOpening
+            ? 'Give your clear opening take in 2-4 concise sentences.'
+            : 'Start your reply with EXACTLY ONE bracket tag reflecting your honest verdict on the question and prior turns: [ATTACK] (disagree/warn/challenge a flawed claim), [DEFEND] (reinforce with stronger reasoning), [CONCEDE] (only if convinced by a specific stated argument), or [PIVOT] (raise an overlooked risk/angle). Follow immediately with 2-4 concise sentences.';
+
+          const turnPrompt = `User question: "${question}"\n\nDebate transcript so far:\n${transcriptText}\n\n${stanceInstruction}\nYour turn (Round ${round}/${totalRounds}) as ${debater.name}:`;
+
+          try {
+            let fullTurnText = '';
+            let headerBuffer = '';
+            let tagParsed = isOpening;
+
+            await runWithNextKey(async (ai) => {
+              const stream = await ai.models.generateContentStream({
+                model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
+                contents: turnPrompt,
+                config: {
+                  systemInstruction: debater.system,
+                  temperature: debater.temperature,
+                  maxOutputTokens: 220,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                },
+              });
+              for await (const chunk of stream) {
+                const rawDelta = chunk.text ?? '';
+                if (!rawDelta) continue;
+
+                if (!tagParsed) {
+                  headerBuffer += rawDelta;
+                  const match = headerBuffer.match(/^\s*\[(ATTACK|DEFEND|CONCEDE|PIVOT)\]\s*/i);
+                  if (match) {
+                    resolvedStance = match[1].toLowerCase() as typeof resolvedStance;
+                    tagParsed = true;
+                    const remainder = headerBuffer.slice(match[0].length);
+                    headerBuffer = '';
+                    sendEvent({
+                      type: 'debate_turn_end',
+                      turnId,
+                      stance: resolvedStance,
+                      targetId: prevDebater?.id,
+                      status: 'streaming',
+                    });
+                    if (remainder) {
+                      fullTurnText += remainder;
+                      sendEvent({ type: 'debate_turn_delta', turnId, delta: remainder });
+                    }
+                  } else if (headerBuffer.length > 24 && !headerBuffer.trimStart().startsWith('[')) {
+                    tagParsed = true;
+                    fullTurnText += headerBuffer;
+                    sendEvent({ type: 'debate_turn_delta', turnId, delta: headerBuffer });
+                    headerBuffer = '';
+                  }
+                  continue;
+                }
+
+                fullTurnText += rawDelta;
+                sendEvent({ type: 'debate_turn_delta', turnId, delta: rawDelta });
+              }
+            });
+
+            if (headerBuffer) {
+              fullTurnText += headerBuffer;
+              sendEvent({ type: 'debate_turn_delta', turnId, delta: headerBuffer });
+            }
+
+            transcript.push({ round, name: debater.name, text: fullTurnText.trim() });
+            sendEvent({
+              type: 'debate_turn_end',
+              turnId,
+              stance: resolvedStance,
+              targetId: prevDebater?.id,
+              status: 'done',
+            });
+          } catch {
+            sendEvent({
+              type: 'debate_turn_end',
+              turnId,
+              stance: resolvedStance,
+              targetId: prevDebater?.id,
+              status: 'dropped',
+            });
+          }
+        }
+      }
+
+      sendEvent({
+        type: 'debate_status',
+        phase: 'synthesizing',
+        round: totalRounds,
+        totalRounds,
+        statusText: 'Wrapping up the debate...',
+      });
+
+      const finalTranscript = transcript
+        .map((t) => `[Round ${t.round} · ${t.name}]: ${t.text}`)
+        .join('\n');
+
+      const synthesisPrompt = `User question: "${question}"\n\nFull debate transcript:\n${finalTranscript}\n\nSynthesize the final answer that survived the debate. Keep claims that held up under scrutiny, drop shaky/undefended claims, and deliver a clear, direct, practical answer to the user.`;
+
+      await runWithNextKey(async (ai) => {
+        const stream = await ai.models.generateContentStream({
+          model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
+          contents: synthesisPrompt,
+          config: {
+            temperature: 0.35,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          },
+        });
+        for await (const chunk of stream) {
+          const delta = chunk.text ?? '';
+          if (delta) {
+            sendEvent({ type: 'delta', delta });
+          }
+        }
+      });
+
+      sendEvent({
+        type: 'debate_status',
+        phase: 'done',
+        round: totalRounds,
+        totalRounds,
+        statusText: `Debate complete · ${totalRounds} rounds`,
+      });
+      sendEvent({ type: 'done' });
+      res.end();
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      sendEvent({
+        type: 'debate_status',
+        phase: 'error',
+        round: 1,
+        totalRounds,
+        statusText: 'Debate ended early',
+        error: formatted.message,
+      });
+      sendEvent({ type: 'done' });
+      res.end();
+    }
+  });
+
   const isProd = process.env.NODE_ENV === 'production';
 
   if (!isProd) {

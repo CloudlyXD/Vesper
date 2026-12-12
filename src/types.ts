@@ -100,6 +100,32 @@ export interface MessageAttachment {
   previewUrl: string;
 }
 
+export type DebaterId = 'veloris' | 'drazen' | 'nyxara' | 'torvek';
+
+export type DebateStance = 'opening' | 'attack' | 'defend' | 'concede' | 'pivot';
+
+export interface DebateTurn {
+  id: string;
+  round: number;
+  debaterId: DebaterId;
+  stance: DebateStance;
+  targetId?: DebaterId;
+  content: string;
+  status: 'thinking' | 'streaming' | 'done' | 'dropped';
+}
+
+export interface DebateState {
+  active: boolean;
+  phase: 'preparing' | 'debating' | 'synthesizing' | 'done' | 'error';
+  round: number;
+  totalRounds: number;
+  activeDebaterId?: DebaterId;
+  targetDebaterId?: DebaterId;
+  statusText: string;
+  turns: DebateTurn[];
+  error?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -108,6 +134,7 @@ export interface ChatMessage {
   attachment?: MessageAttachment;
   thoughts?: string;
   thinkingMs?: number;
+  debate?: DebateState;
   model?: string;
   latencyMs?: number;
   mode?: ReasoningMode;

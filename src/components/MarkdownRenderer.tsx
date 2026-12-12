@@ -82,11 +82,23 @@ function CodeCard({ language, code }: { language: string; code: string }) {
   );
 }
 
-export const MarkdownRenderer = memo(function MarkdownRenderer({ content }: { content: string }) {
+export const MarkdownRenderer = memo(function MarkdownRenderer({
+  content,
+  compact = false,
+}: {
+  content: string;
+  compact?: boolean;
+}) {
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
   return (
-    <div className="space-y-2.5 text-[15px] leading-[1.65] text-[#262134] dark:text-[#E2DDF2]">
+    <div
+      className={
+        compact
+          ? 'space-y-1.5 text-[13px] leading-[1.58] text-[#4A4361] dark:text-[#D1CCE3]'
+          : 'space-y-2.5 text-[15px] leading-[1.65] text-[#262134] dark:text-[#E2DDF2]'
+      }
+    >
       {blocks.map((block, index) => {
         if (block.type === 'heading') {
           if (block.level === 1) {

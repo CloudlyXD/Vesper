@@ -55,6 +55,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { VesperMark, WrapIcon } from './WrapIcon';
 import { IosBottomSheet } from './IosBottomSheet';
 import { ThinkingBlock } from './ThinkingBlock';
+import { DebateBlock } from './DebateBlock';
 import { VoiceDictationBar } from './VoiceDictationBar';
 
 interface ChatViewProps {
@@ -78,7 +79,8 @@ interface ChatViewProps {
   onRequireSignIn: (reason?: string) => void;
   onOpenBilling: () => void;
   onOpenRoleplay: () => void;
-  onSendMessage: (text: string, attachment?: MessageAttachment) => void;
+  onSendMessage: (text: string, attachment?: MessageAttachment, debate?: boolean) => void;
+  onRedoDebate?: (messageId: string) => void;
   onStopStreaming: () => void;
   onRegenerateLast: () => void;
   onChangeMode: (mode: ReasoningMode) => void;
@@ -99,6 +101,8 @@ interface ChatViewProps {
 const SHOW_MODEL_TAGS_IN_REASONING = false;
 const MINIMAL_NEW_CHAT_HERO = true;
 let hasPlayedPrismIntro = false;
+
+let cachedSessionWelcome: string | null = null;
 
 export function resetPrismIntro() {
   hasPlayedPrismIntro = false;
@@ -212,6 +216,7 @@ export function ChatView({
   onOpenBilling,
   onOpenRoleplay,
   onSendMessage,
+  onRedoDebate,
   onStopStreaming,
   onRegenerateLast,
   onChangeMode,
@@ -222,6 +227,7 @@ export function ChatView({
   const [storySheetOpen, setStorySheetOpen] = useState(false);
   const [showPrismIntro, setShowPrismIntro] = useState(() => !hasPlayedPrismIntro);
   const [heroFontId, setHeroFontId] = useState<(typeof HERO_FONT_OPTIONS)[number]['id']>('instrument');
+  const [debateEnabled, setDebateEnabled] = useState(false);
 
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -412,7 +418,7 @@ export function ChatView({
       }
       return;
     }
-    onSendMessage(trimmed || 'Analyze the attached image.', attachment);
+    onSendMessage(trimmed || 'Analyze the attached image.', attachment, debateEnabled);
     setDraft('');
     setAttachment(undefined);
     setEnhanceError(null);
@@ -497,10 +503,14 @@ export function ChatView({
   const hasMessages = thread.messages.length > 0;
   const isWaitingCloudMessages = loadingMessages && thread.messagesLoaded === false;
   const isBirthdayToday = isTodayBirthday(birthday);
-  const dynamicWelcome = useMemo(
-    () => getDynamicWelcomeForSession(nickname, birthday),
-    [thread.id, nickname, birthday],
-  );
+  const dynamicWelcome = useMemo(() => {
+    if (isBirthdayToday) return getDynamicWelcomeForSession(nickname, birthday);
+    if (!cachedSessionWelcome) {
+      cachedSessionWelcome = getDynamicWelcomeForSession(nickname, birthday);
+    }
+    return cachedSessionWelcome;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBirthdayToday]);
   const welcomePreviews = useMemo(() => getAllWelcomePreviews(nickname), [nickname]);
   const displayedWelcome =
     heroPreviewIdx !== null && welcomePreviews.length > 0
@@ -562,7 +572,7 @@ export function ChatView({
                     )
                   }
                   aria-label="Previous welcome message"
-                  className="absolute left-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
+                  className="lg:hidden absolute left-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
                 >
                   <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                 </motion.button>
@@ -570,10 +580,12 @@ export function ChatView({
                 <h1
                   style={{
                     fontFamily:
-                      HERO_FONT_OPTIONS.find((f) => f.id === heroFontId)?.family ??
-                      "'Instrument Serif', Georgia, serif",
+                      typeof window !== 'undefined' && window.innerWidth >= 1024
+                        ? "'Bricolage Grotesque', sans-serif"
+                        : HERO_FONT_OPTIONS.find((f) => f.id === heroFontId)?.family ??
+                          "'Bricolage Grotesque', sans-serif",
                   }}
-                  className="text-4xl sm:text-[52px] font-normal tracking-[-0.015em] leading-[1.12] text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-2xl transition-all duration-200"
+                  className="text-4xl sm:text-[52px] font-normal tracking-[-0.015em] leading-[1.12] text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-2xl transition-all duration-200 lg:-translate-y-[10vh]"
                 >
                   {displayedWelcome}
                 </h1>
@@ -595,11 +607,11 @@ export function ChatView({
                     setHeroPreviewIdx((prev) => (prev === null ? 0 : prev + 1))
                   }
                   aria-label="Next welcome message"
-                  className="absolute right-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
+                  className="lg:hidden absolute right-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
                 >
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </motion.button>
-                <div className="space-y-1.5">
+                <div className="lg:hidden space-y-1.5">
                   <p className="text-[10px] font-semibold uppercase tracking-wider text-[#645E78] dark:text-[#9E97B5]">
                     Experimental
                   </p>
@@ -608,7 +620,7 @@ export function ChatView({
                     <code className="font-mono text-[#6D28D9] dark:text-[#C4B5FD]">/removebutton</code> to finalize
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center justify-center gap-1.5">
+                <div className="lg:hidden flex flex-wrap items-center justify-center gap-1.5">
                   {HERO_FONT_OPTIONS.map((font) => {
                     const active = heroFontId === font.id;
                     return (
@@ -855,7 +867,20 @@ export function ChatView({
                       </div>
                     ) : (
                       <div className="space-y-1.5">
+                        {msg.debate && (
+                          <DebateBlock
+                            debate={msg.debate}
+                            hasAnswer={Boolean(msg.text.trim())}
+                            onRedo={onRedoDebate ? () => onRedoDebate(msg.id) : undefined}
+                            onProgress={() => {
+                              if (shouldAutoScrollRef.current) {
+                                scrollToBottom('auto');
+                              }
+                            }}
+                          />
+                        )}
                         {(msg.mode ?? thread.mode) !== 'instant' &&
+                          !msg.debate &&
                           (Boolean(msg.thoughts) || (isLastAssistant && isStreaming && !msg.text)) && (
                             <ThinkingBlock
                               thoughts={msg.thoughts}
@@ -956,7 +981,11 @@ export function ChatView({
             : 'h-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:h-10'
             }`}
         />
-        <div className="relative z-10 max-w-3xl mx-auto">
+        <motion.div
+          layout
+          transition={{ layout: { type: 'spring', stiffness: 260, damping: 26, mass: 0.9 } }}
+          className={`relative z-10 max-w-3xl mx-auto ${thread.messages.length === 0 ? 'lg:mb-[26vh]' : ''}`}
+        >
           <AnimatePresence>
             {showScrollDown && (
               <motion.button
@@ -1342,7 +1371,7 @@ export function ChatView({
               )}
             </AnimatePresence>
           </motion.div>
-        </div>
+        </motion.div>
       </div>
 
       {/* Unified Bottom Sheet: AI Model Picker + Response Depth */}
@@ -1370,6 +1399,39 @@ export function ChatView({
               transition={{ duration: 0.18, ease: VESPER_EASE }}
               className="space-y-2.5"
             >
+              {!activeStory && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDebateEnabled((prev) => !prev);
+                    setWrapSheetOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition-colors text-left ${
+                    debateEnabled
+                      ? 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50'
+                      : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] hover:bg-black/[0.03] dark:hover:bg-white/[0.06]'
+                  }`}
+                >
+                  <div>
+                    <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                      Debate Mode
+                    </p>
+                    <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
+                      4 models argue &amp; stress-test your question live
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
+                      debateEnabled
+                        ? 'ios-plum-button text-white'
+                        : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#645E78] dark:text-[#9E97B5]'
+                    }`}
+                  >
+                    {debateEnabled ? 'On' : 'Off'}
+                  </span>
+                </button>
+              )}
+
               {AI_MODELS.map((model) => {
                 const isComingSoon = Boolean(model.comingSoon);
                 const selected = !isComingSoon;
