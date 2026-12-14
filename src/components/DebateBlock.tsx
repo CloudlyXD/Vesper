@@ -116,7 +116,7 @@ export function DebateBlock({ debate, hasAnswer = false, onRedo, onProgress }: D
       const headerBottom = window.innerWidth < 768 ? 54 : 56;
       const pillBaseTop = window.innerWidth < 768 ? 62 : 64;
       const pillHeight = 42;
-      const edgeGap =10;
+      const edgeGap = 10;
 
       // Round to whole pixels to kill subpixel shimmer during 1:1 push-up
       const pushOffset = Math.min(0, cardRect.bottom - (pillBaseTop + pillHeight + edgeGap));

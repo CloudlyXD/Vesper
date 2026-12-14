@@ -13,6 +13,9 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
   }
 
   h1,
@@ -33,6 +36,8 @@
     background-color: #F4F2FA;
     color: #14111E;
     overflow-x: hidden;
+    overscroll-behavior: none;
+    touch-action: pan-x pan-y;
   }
 
   html.dark body {
@@ -43,11 +48,9 @@
 
 /* Tier-1 iOS Frosted Glass Materials (Sidebar-grade liquid refraction) */
 .ios-glass {
-  background: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.54) 0%,
-    rgba(245, 241, 255, 0.42) 100%
-  );
+  background: linear-gradient(165deg,
+      rgba(255, 255, 255, 0.54) 0%,
+      rgba(245, 241, 255, 0.42) 100%);
   -webkit-backdrop-filter: blur(20px) saturate(190%);
   backdrop-filter: blur(20px) saturate(190%);
   border-color: rgba(255, 255, 255, 0.45);
@@ -59,11 +62,9 @@
 }
 
 html.dark .ios-glass {
-  background: linear-gradient(
-    165deg,
-    rgba(28, 22, 46, 0.52) 0%,
-    rgba(16, 13, 28, 0.42) 100%
-  );
+  background: linear-gradient(165deg,
+      rgba(28, 22, 46, 0.52) 0%,
+      rgba(16, 13, 28, 0.42) 100%);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
     0 14px 38px rgba(0, 0, 0, 0.48),
@@ -90,11 +91,9 @@ html.dark .ios-glass-card {
 }
 
 .ios-glass-composer {
-  background: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.44) 0%,
-    rgba(245, 241, 255, 0.32) 100%
-  );
+  background: linear-gradient(165deg,
+      rgba(255, 255, 255, 0.44) 0%,
+      rgba(245, 241, 255, 0.32) 100%);
   -webkit-backdrop-filter: blur(18px) saturate(195%);
   backdrop-filter: blur(18px) saturate(195%);
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -105,11 +104,9 @@ html.dark .ios-glass-card {
 }
 
 html.dark .ios-glass-composer {
-  background: linear-gradient(
-    165deg,
-    rgba(28, 22, 46, 0.44) 0%,
-    rgba(16, 13, 28, 0.34) 100%
-  );
+  background: linear-gradient(165deg,
+      rgba(28, 22, 46, 0.44) 0%,
+      rgba(16, 13, 28, 0.34) 100%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow:
     0 14px 38px rgba(0, 0, 0, 0.48),
@@ -118,47 +115,37 @@ html.dark .ios-glass-composer {
 
 /* Edge Fade Scrims: solid ONLY in the tiny outer gap so glass pills keep 100% live refraction */
 .vesper-top-scrim {
-  background: linear-gradient(
-    to bottom,
-    #F4F2FA 0%,
-    #F4F2FA 38%,
-    rgba(244, 242, 250, 0) 100%
-  );
+  background: linear-gradient(to bottom,
+      #F4F2FA 0%,
+      #F4F2FA 38%,
+      rgba(244, 242, 250, 0) 100%);
 }
 
 html.dark .vesper-top-scrim {
-  background: linear-gradient(
-    to bottom,
-    #08070D 0%,
-    #08070D 38%,
-    rgba(8, 7, 13, 0) 100%
-  );
+  background: linear-gradient(to bottom,
+      #08070D 0%,
+      #08070D 38%,
+      rgba(8, 7, 13, 0) 100%);
 }
 
 .vesper-bottom-scrim {
-  background: linear-gradient(
-    to top,
-    #F4F2FA 0%,
-    #F4F2FA 46%,
-    rgba(244, 242, 250, 0) 100%
-  );
+  background: linear-gradient(to top,
+      #F4F2FA 0%,
+      #F4F2FA 46%,
+      rgba(244, 242, 250, 0) 100%);
 }
 
 html.dark .vesper-bottom-scrim {
-  background: linear-gradient(
-    to top,
-    #08070D 0%,
-    #08070D 46%,
-    rgba(8, 7, 13, 0) 100%
-  );
+  background: linear-gradient(to top,
+      #08070D 0%,
+      #08070D 46%,
+      rgba(8, 7, 13, 0) 100%);
 }
 
 .ios-glass-sidebar {
-  background: linear-gradient(
-    165deg,
-    rgba(255, 255, 255, 0.52) 0%,
-    rgba(245, 241, 255, 0.4) 100%
-  );
+  background: linear-gradient(165deg,
+      rgba(255, 255, 255, 0.52) 0%,
+      rgba(245, 241, 255, 0.4) 100%);
   -webkit-backdrop-filter: blur(18px) saturate(190%);
   backdrop-filter: blur(18px) saturate(190%);
   border-right: 1px solid rgba(255, 255, 255, 0.72);
@@ -168,11 +155,9 @@ html.dark .vesper-bottom-scrim {
 }
 
 html.dark .ios-glass-sidebar {
-  background: linear-gradient(
-    165deg,
-    rgba(28, 22, 46, 0.5) 0%,
-    rgba(16, 13, 28, 0.4) 100%
-  );
+  background: linear-gradient(165deg,
+      rgba(28, 22, 46, 0.5) 0%,
+      rgba(16, 13, 28, 0.4) 100%);
   border-right: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
     14px 0 40px rgba(0, 0, 0, 0.5),
@@ -273,12 +258,15 @@ html.dark .vesper-scroll-inset::-webkit-scrollbar-thumb:hover {
     --vesper-prism-angle: 0deg;
     opacity: 0;
   }
+
   12% {
     opacity: 1;
   }
+
   78% {
     opacity: 0.95;
   }
+
   100% {
     --vesper-prism-angle: 360deg;
     opacity: 0;
@@ -291,15 +279,13 @@ html.dark .vesper-scroll-inset::-webkit-scrollbar-thumb:hover {
   margin: 0;
   border-radius: inherit;
   padding: 1.75px;
-  background: conic-gradient(
-    from var(--vesper-prism-angle),
-    #8b5cf6,
-    #ec4899,
-    #f59e0b,
-    #06b6d4,
-    #6366f1,
-    #8b5cf6
-  );
+  background: conic-gradient(from var(--vesper-prism-angle),
+      #8b5cf6,
+      #ec4899,
+      #f59e0b,
+      #06b6d4,
+      #6366f1,
+      #8b5cf6);
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
     linear-gradient(#fff 0 0);

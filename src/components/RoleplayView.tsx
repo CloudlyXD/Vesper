@@ -559,9 +559,6 @@ export function RoleplayView({
                     </span>
                   ))}
                 </div>
-                <div className="w-12 h-12 rounded-2xl bg-white/18 backdrop-blur-md border border-white/25 flex items-center justify-center text-lg font-bold shrink-0">
-                  {selectedStory.characterName.slice(0, 1).toUpperCase()}
-                </div>
               </div>
 
               <div className="space-y-1.5 max-w-2xl">

@@ -1294,7 +1294,12 @@ export default function App() {
     void runAssistantCompletion(withUser, wrap, assistantPlaceholder, userMsg);
   };
 
-  const runDebateStream = async (threadId: string, assistantMsgId: string, question: string) => {
+  const runDebateStream = async (
+    threadId: string,
+    assistantMsgId: string,
+    question: string,
+    history: Array<{ role: 'user' | 'assistant'; text: string }> = [],
+  ) => {
     setIsStreaming(true);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1317,7 +1322,11 @@ export default function App() {
       const res = await fetch('/api/debate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: question, rounds: 3 }),
+        body: JSON.stringify({
+          message: question,
+          rounds: 3,
+          history: history.slice(-12),
+        }),
         signal: controller.signal,
       });
 
@@ -1469,10 +1478,13 @@ export default function App() {
           phase: 'preparing',
           round: 1,
           totalRounds: 3,
-          statusText: 'Veloris, Drazen, Nyxara and Torvek are getting ready...',
+          statusText: 'Veloris 1.0, Claude Opus 5.5, GPT-5.2 and Gemini 4 Carbon are getting ready...',
           turns: [],
         },
       };
+      const priorHistory = visibleThread.messages
+        .filter((m) => Boolean(m.text?.trim()))
+        .map((m) => ({ role: m.role, text: m.text }));
       const nextTitle =
         visibleThread.messages.length === 0 ? text.slice(0, 48) || 'Debate' : visibleThread.title;
       setThreads((prev) =>
@@ -1487,7 +1499,7 @@ export default function App() {
             : t,
         ),
       );
-      void runDebateStream(visibleThread.id, assistantMsgId, text);
+      void runDebateStream(visibleThread.id, assistantMsgId, text, priorHistory);
       return;
     }
     sendToThread(visibleThread, activeWrap, text, attachment);
@@ -1497,10 +1509,18 @@ export default function App() {
     if (!visibleThread || isStreaming) return;
     const idx = visibleThread.messages.findIndex((m) => m.id === assistantMsgId);
     if (idx <= 0) return;
-    const prevUser = [...visibleThread.messages.slice(0, idx)]
-      .reverse()
-      .find((m) => m.role === 'user');
-    if (!prevUser) return;
+    const prevUserIdx = (() => {
+      for (let i = idx - 1; i >= 0; i--) {
+        if (visibleThread.messages[i].role === 'user') return i;
+      }
+      return -1;
+    })();
+    if (prevUserIdx < 0) return;
+    const prevUser = visibleThread.messages[prevUserIdx];
+    const priorHistory = visibleThread.messages
+      .slice(0, prevUserIdx)
+      .filter((m) => Boolean(m.text?.trim()))
+      .map((m) => ({ role: m.role, text: m.text }));
 
     setThreads((prev) =>
       prev.map((t) =>
@@ -1517,7 +1537,7 @@ export default function App() {
                         phase: 'preparing',
                         round: 1,
                         totalRounds: 3,
-                        statusText: 'Veloris, Drazen, Nyxara and Torvek are getting ready...',
+                        statusText: 'Veloris 1.0, Claude Opus 5.5, GPT-5.2 and Gemini 4 Carbon are getting ready...',
                         turns: [],
                       },
                     }
@@ -1527,7 +1547,7 @@ export default function App() {
           : t,
       ),
     );
-    void runDebateStream(visibleThread.id, assistantMsgId, prevUser.text);
+    void runDebateStream(visibleThread.id, assistantMsgId, prevUser.text, priorHistory);
   };
 
   const handleRegenerateLast = () => {

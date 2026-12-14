@@ -1237,7 +1237,7 @@ export function ChatView({
                             ? `Reply to ${activeStory.characterName}…`
                             : 'Message Veloris…'
                       }
-                      className="w-full resize-none bg-transparent px-2.5 pt-1.5 pb-1 min-h-[44px] text-[15px] leading-relaxed text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px]"
+                      className="w-full resize-none bg-transparent px-2.5 pt-1.5 pb-1 min-h-[44px] text-[16px] sm:text-[15px] leading-relaxed text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px]"
                     />
                   </label>
 

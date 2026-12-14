@@ -1108,12 +1108,34 @@ async function startServer() {
   });
 
   app.post('/api/debate', async (req: Request, res: Response) => {
-    const body = (req.body ?? {}) as { message?: unknown; rounds?: unknown };
+    const body = (req.body ?? {}) as {
+      message?: unknown;
+      rounds?: unknown;
+      history?: unknown;
+    };
     const question = typeof body.message === 'string' ? body.message.trim() : '';
     if (!question) {
       res.status(400).json({ error: 'Debate question is required.' });
       return;
     }
+
+    const rawHistory = Array.isArray(body.history) ? body.history : [];
+    const safeHistory = rawHistory
+      .filter(
+        (item): item is { role: 'user' | 'assistant'; text: string } =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          (item.role === 'user' || item.role === 'assistant') &&
+          typeof item.text === 'string' &&
+          item.text.trim().length > 0,
+      )
+      .slice(-12);
+    const historyBlock =
+      safeHistory.length > 0
+        ? `Prior conversation context (use this to understand follow-up questions like "why tho?", "explain more", etc.):\n${safeHistory
+            .map((h) => `${h.role === 'user' ? 'User' : 'Vesper'}: ${h.text.trim().slice(0, 1200)}`)
+            .join('\n')}\n\n`
+        : '';
 
     const apiKeys = getApiKeys();
     if (apiKeys.length === 0) {
@@ -1242,7 +1264,7 @@ async function startServer() {
             ? 'Give your clear opening take in 2-4 concise sentences.'
             : 'Start your reply with EXACTLY ONE bracket tag reflecting your honest verdict on the question and prior turns: [ATTACK] (disagree/warn/challenge a flawed claim), [DEFEND] (reinforce with stronger reasoning), [CONCEDE] (only if convinced by a specific stated argument), or [PIVOT] (raise an overlooked risk/angle). Follow immediately with 2-4 concise sentences.';
 
-          const turnPrompt = `User question: "${question}"\n\nDebate transcript so far:\n${transcriptText}\n\n${stanceInstruction}\nYour turn (Round ${round}/${totalRounds}) as ${debater.name}:`;
+          const turnPrompt = `${historyBlock}Current user question: "${question}"\n\nDebate transcript so far:\n${transcriptText}\n\n${stanceInstruction}\nYour turn (Round ${round}/${totalRounds}) as ${debater.name}:`;
 
           try {
             let fullTurnText = '';
@@ -1334,7 +1356,7 @@ async function startServer() {
         .map((t) => `[Round ${t.round} · ${t.name}]: ${t.text}`)
         .join('\n');
 
-      const synthesisPrompt = `User question: "${question}"\n\nFull debate transcript:\n${finalTranscript}\n\nSynthesize the final answer that survived the debate. Keep claims that held up under scrutiny, drop shaky/undefended claims, and deliver a clear, direct, practical answer to the user.`;
+      const synthesisPrompt = `${historyBlock}Current user question: "${question}"\n\nFull debate transcript:\n${finalTranscript}\n\nSynthesize the final answer that survived the debate. Keep claims that held up under scrutiny, drop shaky/undefended claims, and deliver a clear, direct, practical answer to the user.`;
 
       await runWithNextKey(async (ai) => {
         const stream = await ai.models.generateContentStream({
