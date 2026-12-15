@@ -83,6 +83,8 @@ interface ChatViewProps {
   onRedoDebate?: (messageId: string) => void;
   onStopStreaming: () => void;
   onRegenerateLast: () => void;
+  onEditMessage?: (messageId: string, newText: string, debate?: boolean) => void;
+  onSwitchBranch?: (messageId: string, targetIndex: number) => void;
   onChangeMode: (mode: ReasoningMode) => void;
 }
 
@@ -99,6 +101,7 @@ interface ChatViewProps {
  * ---------------------------------------------------------------------------
  */
 const SHOW_MODEL_TAGS_IN_REASONING = false;
+const SHOW_RESPONSE_META_DETAILS = false;
 const MINIMAL_NEW_CHAT_HERO = true;
 let hasPlayedPrismIntro = false;
 
@@ -219,6 +222,8 @@ export function ChatView({
   onRedoDebate,
   onStopStreaming,
   onRegenerateLast,
+  onEditMessage,
+  onSwitchBranch,
   onChangeMode,
 }: ChatViewProps) {
   const [draft, setDraft] = useState('');
@@ -228,6 +233,8 @@ export function ChatView({
   const [showPrismIntro, setShowPrismIntro] = useState(() => !hasPlayedPrismIntro);
   const [heroFontId, setHeroFontId] = useState<(typeof HERO_FONT_OPTIONS)[number]['id']>('instrument');
   const [debateEnabled, setDebateEnabled] = useState(false);
+  const [editingMsg, setEditingMsg] = useState<{ id: string; originalText: string } | null>(null);
+  const savedDraftBeforeEditRef = useRef('');
 
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -277,6 +284,8 @@ export function ChatView({
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerWrapperRef = useRef<HTMLDivElement | null>(null);
+  const editScrollTimerRef = useRef<number | null>(null);
   const maxViewportHeightRef = useRef<number>(
     typeof window !== 'undefined' ? window.innerHeight : 0,
   );
@@ -287,6 +296,7 @@ export function ChatView({
   const feedContentRef = useRef<HTMLDivElement | null>(null);
   const touchStartYRef = useRef<number | null>(null);
   const [showScrollDown, setShowScrollDown] = useState(false);
+  const [suppressScrollDownAfterEdit, setSuppressScrollDownAfterEdit] = useState(false);
   const prevThreadIdRef = useRef(thread.id);
   const prevMsgCountRef = useRef(thread.messages.length);
 
@@ -380,9 +390,10 @@ export function ChatView({
       } else {
         maxViewportHeightRef.current = Math.max(maxViewportHeightRef.current, vv.height);
       }
-      const isOpen =
-        window.innerWidth < 768 && maxViewportHeightRef.current - vv.height > 110;
-      setKeyboardOpen(isOpen);
+      if (window.innerWidth < 768) {
+        const isOpen = maxViewportHeightRef.current - vv.height > 110;
+        setKeyboardOpen(isOpen);
+      }
       if (prevMsgCountRef.current === 0 || !shouldAutoScrollRef.current) return;
       requestAnimationFrame(() => scrollToBottom('auto'));
     };
@@ -393,8 +404,19 @@ export function ChatView({
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const prevHeight = el.style.height || `${el.offsetHeight}px`;
+    el.style.transition = 'none';
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    const nextHeight = `${Math.min(el.scrollHeight, 160)}px`;
+    if (prevHeight !== nextHeight) {
+      el.style.height = prevHeight;
+      void el.offsetHeight;
+      el.style.transition = '';
+      el.style.height = nextHeight;
+    } else {
+      el.style.height = nextHeight;
+      el.style.transition = '';
+    }
   }, [draft]);
 
   const usage = getUsageStatus(messagesUsed, messageQuota);
@@ -418,6 +440,16 @@ export function ChatView({
       }
       return;
     }
+    if (editingMsg) {
+      if (trimmed && trimmed !== editingMsg.originalText.trim()) {
+        onEditMessage?.(editingMsg.id, trimmed, debateEnabled);
+      }
+      setEditingMsg(null);
+      savedDraftBeforeEditRef.current = '';
+      setDraft('');
+      setEnhanceError(null);
+      return;
+    }
     onSendMessage(trimmed || 'Analyze the attached image.', attachment, debateEnabled);
     setDraft('');
     setAttachment(undefined);
@@ -428,7 +460,89 @@ export function ChatView({
     typeof window !== 'undefined' &&
     (window.innerWidth < 768 || window.matchMedia?.('(pointer: coarse)').matches);
 
+  const scrollMessageIntoEditView = (id: string) => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+    const msgEl = container.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!msgEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const msgRect = msgEl.getBoundingClientRect();
+    const composerRect = composerWrapperRef.current?.getBoundingClientRect();
+    // Leave room for the composer + floating editing bar (~52px) + 14px breathing room
+    const visibleBottom = composerRect ? composerRect.top - 54 : containerRect.bottom - 160;
+    const visibleTop = containerRect.top + 88;
+
+    if (msgRect.bottom > visibleBottom) {
+      const delta = msgRect.bottom - visibleBottom;
+      container.scrollTo({
+        top: Math.max(0, container.scrollTop + delta),
+        behavior: 'smooth',
+      });
+    } else if (msgRect.top < visibleTop) {
+      const delta = msgRect.top - visibleTop;
+      container.scrollTo({
+        top: Math.max(0, container.scrollTop + delta),
+        behavior: 'smooth',
+      });
+    }
+  };
+
+  const startEditingMessage = (id: string, text: string) => {
+    if (!editingMsg) {
+      savedDraftBeforeEditRef.current = draft;
+    }
+    shouldAutoScrollRef.current = false;
+    setEditingMsg({ id, originalText: text });
+    setDraft(text);
+    const el = textareaRef.current;
+    if (el) {
+      // Pre-sync value and height before focus() so mobile keyboard positioning sees the final box size immediately
+      el.value = text;
+      el.style.transition = 'none';
+      el.style.height = 'auto';
+      el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+      void el.offsetHeight;
+      el.style.transition = '';
+      el.focus({ preventScroll: true });
+      window.requestAnimationFrame(() => {
+        el.setSelectionRange(text.length, text.length);
+        scrollMessageIntoEditView(id);
+      });
+      if (editScrollTimerRef.current) {
+        window.clearTimeout(editScrollTimerRef.current);
+      }
+      editScrollTimerRef.current = window.setTimeout(() => {
+        editScrollTimerRef.current = null;
+        scrollMessageIntoEditView(id);
+      }, 220);
+    }
+  };
+
+  const cancelEditingMessage = () => {
+    if (editScrollTimerRef.current) {
+      window.clearTimeout(editScrollTimerRef.current);
+      editScrollTimerRef.current = null;
+    }
+    setSuppressScrollDownAfterEdit(true);
+    setEditingMsg(null);
+    setDraft(savedDraftBeforeEditRef.current);
+    savedDraftBeforeEditRef.current = '';
+    if (isMobileTouchDevice()) {
+      // Let editing-prompt-bar & textarea collapse animate smoothly in place before dismissing the keyboard
+      window.setTimeout(() => {
+        textareaRef.current?.blur();
+        setKeyboardOpen(false);
+      }, 170);
+    }
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape' && editingMsg) {
+      e.preventDefault();
+      cancelEditingMessage();
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       // Mobile keyboards use Enter for line breaks; PC Enter sends when enabled
       if (isMobileTouchDevice() || !settings.enterToSend) return;
@@ -524,6 +638,7 @@ export function ChatView({
         ref={scrollContainerRef}
         onScroll={handleFeedScroll}
         onWheel={(e) => {
+          if (suppressScrollDownAfterEdit) setSuppressScrollDownAfterEdit(false);
           if (e.deltaY < 0) {
             shouldAutoScrollRef.current = false;
           }
@@ -532,6 +647,7 @@ export function ChatView({
           touchStartYRef.current = e.touches[0]?.clientY ?? null;
         }}
         onTouchMove={(e) => {
+          if (suppressScrollDownAfterEdit) setSuppressScrollDownAfterEdit(false);
           const y = e.touches[0]?.clientY;
           if (y != null && touchStartYRef.current != null && y - touchStartYRef.current > 8) {
             shouldAutoScrollRef.current = false;
@@ -540,10 +656,21 @@ export function ChatView({
         onPointerDown={(e) => {
           // Clicking/dragging the scrollbar track itself should pause auto-follow
           if (e.target === e.currentTarget) {
+            if (suppressScrollDownAfterEdit) setSuppressScrollDownAfterEdit(false);
             shouldAutoScrollRef.current = false;
           }
         }}
-        className={`flex-1 overflow-y-auto [scrollbar-gutter:stable] [overflow-anchor:none] vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${activeStory ? 'pt-[112px] md:pt-24' : 'pt-[88px] md:pt-20'
+        onMouseDown={(e) => {
+          // Keep mobile keyboard open when tapping empty chat space (closes only on Back / dismiss)
+          if (
+            isMobileTouchDevice() &&
+            document.activeElement === textareaRef.current &&
+            !(e.target as HTMLElement).closest('button, a, input, textarea, select')
+          ) {
+            e.preventDefault();
+          }
+        }}
+        className={`flex-1 overflow-y-auto [scrollbar-gutter:stable] ${isStreaming ? '[overflow-anchor:none]' : ''} vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${activeStory ? 'pt-[112px] md:pt-24' : 'pt-[88px] md:pt-20'
           }`}
       >
         <div ref={feedContentRef} className="max-w-3xl mx-auto">
@@ -559,7 +686,7 @@ export function ChatView({
                 initial={{ opacity: 0, y: 10 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.32, ease: VESPER_EASE }}
-                className="relative min-h-[52vh] flex flex-col items-center justify-center text-center px-4 gap-5"
+                className="relative min-h-[52lvh] flex flex-col items-center justify-center text-center px-4 gap-5"
               >
                 <motion.button
                   type="button"
@@ -583,7 +710,7 @@ export function ChatView({
                       typeof window !== 'undefined' && window.innerWidth >= 1024
                         ? "'Bricolage Grotesque', sans-serif"
                         : HERO_FONT_OPTIONS.find((f) => f.id === heroFontId)?.family ??
-                          "'Bricolage Grotesque', sans-serif",
+                        "'Bricolage Grotesque', sans-serif",
                   }}
                   className="text-4xl sm:text-[52px] font-normal tracking-[-0.015em] leading-[1.12] text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance] max-w-2xl transition-all duration-200 lg:-translate-y-[10vh]"
                 >
@@ -797,15 +924,20 @@ export function ChatView({
                 const isLastAssistant = !isUser && idx === thread.messages.length - 1;
 
                 if (isUser) {
+                  const isBeingEdited = editingMsg?.id === msg.id;
+                  const branchCount = msg.branches?.length ?? 0;
+                  const activeBranch = (msg.activeBranchIndex ?? 0) + 1;
+
                   return (
                     <motion.div
                       key={msg.id}
+                      data-message-id={msg.id}
                       initial={{ opacity: 0, y: 12, scale: 0.97 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       transition={{ duration: 0.24, ease: VESPER_EASE }}
-                      className="flex justify-end"
+                      className="group flex justify-end"
                     >
-                      <div className="max-w-[85%] sm:max-w-[75%] space-y-2">
+                      <div className="max-w-[85%] sm:max-w-[75%] space-y-1.5">
                         {msg.attachment && (
                           <div className="rounded-2xl overflow-hidden border border-[#E2DCF0] dark:border-[#2A2440] bg-white dark:bg-[#151220] ml-auto max-w-[240px]">
                             <img
@@ -816,9 +948,56 @@ export function ChatView({
                             />
                           </div>
                         )}
-                        <div className="px-4 py-3 rounded-[22px] rounded-br-md ios-plum-button text-white text-[15px] leading-relaxed">
+
+                        <div
+                          className={`px-4 py-3 rounded-[22px] rounded-br-md ios-plum-button text-white text-[15px] leading-relaxed transition-shadow ${isBeingEdited ? 'ring-2 ring-[#8B5CF6]/70 ring-offset-2 ring-offset-[#F4F2FA] dark:ring-offset-[#08070D]' : ''
+                            }`}
+                        >
                           <p className="whitespace-pre-wrap">{msg.text}</p>
                         </div>
+
+                        {(onEditMessage || branchCount > 1) && (
+                          <div className="flex items-center justify-end gap-1.5 pr-1 text-[11px] text-[#645E78] dark:text-[#9E97B5]">
+                            {branchCount > 1 && onSwitchBranch && (
+                              <div className="inline-flex items-center gap-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] px-1 py-0.5 tabular-nums">
+                                <button
+                                  type="button"
+                                  disabled={isStreaming || activeBranch <= 1}
+                                  onClick={() => onSwitchBranch(msg.id, activeBranch - 2)}
+                                  aria-label="Previous prompt version"
+                                  className="p-0.5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.1] disabled:opacity-35 transition-colors"
+                                >
+                                  <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                                <span className="px-1 font-medium">
+                                  {activeBranch}/{branchCount}
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isStreaming || activeBranch >= branchCount}
+                                  onClick={() => onSwitchBranch(msg.id, activeBranch)}
+                                  aria-label="Next prompt version"
+                                  className="p-0.5 rounded hover:bg-black/[0.06] dark:hover:bg-white/[0.1] disabled:opacity-35 transition-colors"
+                                >
+                                  <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              </div>
+                            )}
+
+                            {onEditMessage && (
+                              <button
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={() => startEditingMessage(msg.id, msg.text)}
+                                aria-label="Edit prompt"
+                                title="Edit prompt"
+                                className="p-1.5 rounded-lg opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 transition-all"
+                              >
+                                <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </motion.div>
                   );
@@ -836,13 +1015,13 @@ export function ChatView({
                       <span className="font-semibold text-[#14111E] dark:text-[#F4F2FA]">
                         {activeStory ? activeStory.characterName : activeWrap.name}
                       </span>
-                      {msg.mode && (
+                      {SHOW_RESPONSE_META_DETAILS && msg.mode && (
                         <>
                           <span aria-hidden="true">·</span>
                           <span>{getModeLabel(msg.mode)}</span>
                         </>
                       )}
-                      {msg.latencyMs !== undefined && (
+                      {SHOW_RESPONSE_META_DETAILS && msg.latencyMs !== undefined && (
                         <>
                           <span aria-hidden="true">·</span>
                           <span>{formatLatency(msg.latencyMs)}</span>
@@ -910,8 +1089,13 @@ export function ChatView({
                       </div>
                     )}
 
-                    {msg.text && !msg.error && (
-                      <div className="flex items-center gap-1">
+                    {msg.text && !msg.error && !(isLastAssistant && isStreaming) && (
+                      <motion.div
+                        initial={{ opacity: 0, y: 4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.22, ease: VESPER_EASE }}
+                        className="flex items-center gap-1"
+                      >
                         <motion.button
                           type="button"
                           whileHover={{ scale: 1.04 }}
@@ -956,7 +1140,7 @@ export function ChatView({
                             <span>Regenerate</span>
                           </motion.button>
                         )}
-                      </div>
+                      </motion.div>
                     )}
                   </motion.article>
                 );
@@ -969,25 +1153,25 @@ export function ChatView({
 
       {/* Floating Frosted Glass iOS Composer with edge-only bottom fade-out */}
       <div
-        className={`pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pt-3 ${keyboardOpen
+        ref={composerWrapperRef}
+        className={`pointer-events-none absolute inset-x-0 bottom-0 px-3 sm:px-6 lg:px-10 pt-3 transition-[padding] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${keyboardOpen
           ? 'pb-2 sm:pb-5'
-          : 'pb-[calc(0.85rem+env(safe-area-inset-bottom,0px))] sm:pb-5'
+          : 'pb-[calc(0.65rem+env(safe-area-inset-bottom,0px))] sm:pb-5'
           }`}
       >
         <div
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-x-0 bottom-0 vesper-bottom-scrim ${keyboardOpen
+          className={`pointer-events-none absolute inset-x-0 bottom-0 vesper-bottom-scrim transition-[height] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${keyboardOpen
             ? 'h-6 sm:h-9'
             : 'h-[calc(2.5rem+env(safe-area-inset-bottom,0px))] sm:h-10'
             }`}
         />
-        <motion.div
-          layout
-          transition={{ layout: { type: 'spring', stiffness: 260, damping: 26, mass: 0.9 } }}
-          className={`relative z-10 max-w-3xl mx-auto ${thread.messages.length === 0 ? 'lg:mb-[26vh]' : ''}`}
+        <div
+          className={`relative z-10 max-w-3xl mx-auto lg:transition-[margin-bottom] lg:duration-500 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${thread.messages.length === 0 ? 'lg:mb-[26vh]' : ''
+            }`}
         >
           <AnimatePresence>
-            {showScrollDown && (
+            {showScrollDown && !editingMsg && !suppressScrollDownAfterEdit && (
               <motion.button
                 key="scroll-to-bottom-btn"
                 type="button"
@@ -1053,6 +1237,47 @@ export function ChatView({
                 >
                   <FolderOpen className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
                   <span>Files</span>
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Floating Editing Prompt Bar cleanly above the composer (overlay so it never jumps layout) */}
+          <AnimatePresence>
+            {editingMsg && (
+              <motion.div
+                key="editing-prompt-bar"
+                initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                animate={{
+                  opacity: 1,
+                  y: 0,
+                  scale: 1,
+                  transition: { type: 'spring', stiffness: 460, damping: 32, mass: 0.65 },
+                }}
+                exit={{
+                  opacity: 0,
+                  y: 14,
+                  scale: 0.92,
+                  transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] },
+                }}
+                className="pointer-events-auto absolute inset-x-0 bottom-[calc(100%+8px)] z-20 flex items-center justify-between gap-2.5 px-3.5 py-2 rounded-2xl ios-glass border shadow-sm origin-bottom will-change-transform"
+              >
+                <div className="min-w-0 flex-1 flex items-center gap-2">
+                  <span className="text-[11px] font-semibold text-[#6D28D9] dark:text-[#C4B5FD] shrink-0">
+                    Editing
+                  </span>
+                  <span className="text-xs text-[#4A4361] dark:text-[#B9B2CE] truncate">
+                    {editingMsg.originalText}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={cancelEditingMessage}
+                  aria-label="Cancel editing prompt"
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-[#645E78] dark:text-[#A39CB9] hover:bg-black/[0.06] dark:hover:bg-white/[0.1] transition-colors shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </motion.div>
             )}
@@ -1237,7 +1462,7 @@ export function ChatView({
                             ? `Reply to ${activeStory.characterName}…`
                             : 'Message Veloris…'
                       }
-                      className="w-full resize-none bg-transparent px-2.5 pt-1.5 pb-1 min-h-[44px] text-[16px] sm:text-[15px] leading-relaxed text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px]"
+                      className="w-full resize-none bg-transparent px-2.5 pt-1.5 pb-1 min-h-[44px] text-[16px] sm:text-[15px] leading-relaxed text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none max-h-[160px] transition-[height] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
                     />
                   </label>
 
@@ -1371,7 +1596,7 @@ export function ChatView({
               )}
             </AnimatePresence>
           </motion.div>
-        </motion.div>
+        </div>
       </div>
 
       {/* Unified Bottom Sheet: AI Model Picker + Response Depth */}
@@ -1406,11 +1631,10 @@ export function ChatView({
                     setDebateEnabled((prev) => !prev);
                     setWrapSheetOpen(false);
                   }}
-                  className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition-colors text-left ${
-                    debateEnabled
+                  className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition-colors text-left ${debateEnabled
                       ? 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50'
                       : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] hover:bg-black/[0.03] dark:hover:bg-white/[0.06]'
-                  }`}
+                    }`}
                 >
                   <div>
                     <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
@@ -1421,11 +1645,10 @@ export function ChatView({
                     </p>
                   </div>
                   <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${
-                      debateEnabled
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${debateEnabled
                         ? 'ios-plum-button text-white'
                         : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#645E78] dark:text-[#9E97B5]'
-                    }`}
+                      }`}
                   >
                     {debateEnabled ? 'On' : 'Off'}
                   </span>

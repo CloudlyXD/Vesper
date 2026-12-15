@@ -22,6 +22,7 @@ import type {
   PlanId,
   ReasoningMode,
   RoleplayStory,
+  SettingsPage,
   TabId,
   VesperNotification,
   WrapPersona,
@@ -236,6 +237,7 @@ export default function App() {
   });
   const [activeThreadId, setActiveThreadId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<TabId>('chat');
+  const [settingsPage, setSettingsPage] = useState<SettingsPage>('root');
   const [activeRpThreadId, setActiveRpThreadId] = useState<string | null>(null);
   const [rpAgeVerified, setRpAgeVerified] = useState<boolean>(() => {
     try {
@@ -1309,10 +1311,10 @@ export default function App() {
         prev.map((t) =>
           t.id === threadId
             ? {
-                ...t,
-                messages: t.messages.map((m) => (m.id === assistantMsgId ? updater(m) : m)),
-                updatedAt: Date.now(),
-              }
+              ...t,
+              messages: t.messages.map((m) => (m.id === assistantMsgId ? updater(m) : m)),
+              updatedAt: Date.now(),
+            }
             : t,
         ),
       );
@@ -1363,16 +1365,16 @@ export default function App() {
                 ...m,
                 debate: m.debate
                   ? {
-                      ...m.debate,
-                      active: ev.phase !== 'done' && ev.phase !== 'error',
-                      phase: ev.phase,
-                      round: ev.round ?? m.debate.round,
-                      totalRounds: ev.totalRounds ?? m.debate.totalRounds,
-                      activeDebaterId: ev.activeDebaterId,
-                      targetDebaterId: ev.targetDebaterId,
-                      statusText: ev.statusText ?? m.debate.statusText,
-                      error: ev.error,
-                    }
+                    ...m.debate,
+                    active: ev.phase !== 'done' && ev.phase !== 'error',
+                    phase: ev.phase,
+                    round: ev.round ?? m.debate.round,
+                    totalRounds: ev.totalRounds ?? m.debate.totalRounds,
+                    activeDebaterId: ev.activeDebaterId,
+                    targetDebaterId: ev.targetDebaterId,
+                    statusText: ev.statusText ?? m.debate.statusText,
+                    error: ev.error,
+                  }
                   : m.debate,
               }));
             } else if (ev.type === 'debate_turn_start') {
@@ -1380,20 +1382,20 @@ export default function App() {
                 ...m,
                 debate: m.debate
                   ? {
-                      ...m.debate,
-                      turns: [
-                        ...m.debate.turns,
-                        {
-                          id: ev.turnId,
-                          round: ev.round,
-                          debaterId: ev.debaterId,
-                          stance: ev.stance ?? 'opening',
-                          targetId: ev.targetId,
-                          content: '',
-                          status: 'thinking',
-                        },
-                      ],
-                    }
+                    ...m.debate,
+                    turns: [
+                      ...m.debate.turns,
+                      {
+                        id: ev.turnId,
+                        round: ev.round,
+                        debaterId: ev.debaterId,
+                        stance: ev.stance ?? 'opening',
+                        targetId: ev.targetId,
+                        content: '',
+                        status: 'thinking',
+                      },
+                    ],
+                  }
                   : m.debate,
               }));
             } else if (ev.type === 'debate_turn_delta') {
@@ -1401,13 +1403,13 @@ export default function App() {
                 ...m,
                 debate: m.debate
                   ? {
-                      ...m.debate,
-                      turns: m.debate.turns.map((turn) =>
-                        turn.id === ev.turnId
-                          ? { ...turn, status: 'streaming', content: turn.content + (ev.delta ?? '') }
-                          : turn,
-                      ),
-                    }
+                    ...m.debate,
+                    turns: m.debate.turns.map((turn) =>
+                      turn.id === ev.turnId
+                        ? { ...turn, status: 'streaming', content: turn.content + (ev.delta ?? '') }
+                        : turn,
+                    ),
+                  }
                   : m.debate,
               }));
             } else if (ev.type === 'debate_turn_end') {
@@ -1415,17 +1417,17 @@ export default function App() {
                 ...m,
                 debate: m.debate
                   ? {
-                      ...m.debate,
-                      turns: m.debate.turns.map((turn) =>
-                        turn.id === ev.turnId
-                          ? {
-                              ...turn,
-                              stance: ev.stance ?? turn.stance,
-                              status: ev.status ?? 'done',
-                            }
-                          : turn,
-                      ),
-                    }
+                    ...m.debate,
+                    turns: m.debate.turns.map((turn) =>
+                      turn.id === ev.turnId
+                        ? {
+                          ...turn,
+                          stance: ev.stance ?? turn.stance,
+                          status: ev.status ?? 'done',
+                        }
+                        : turn,
+                    ),
+                  }
                   : m.debate,
               }));
             } else if (ev.type === 'delta') {
@@ -1491,11 +1493,11 @@ export default function App() {
         prev.map((t) =>
           t.id === visibleThread.id
             ? {
-                ...t,
-                title: nextTitle,
-                messages: [...t.messages, userMsg, assistantPlaceholder],
-                updatedAt: now,
-              }
+              ...t,
+              title: nextTitle,
+              messages: [...t.messages, userMsg, assistantPlaceholder],
+              updatedAt: now,
+            }
             : t,
         ),
       );
@@ -1526,24 +1528,24 @@ export default function App() {
       prev.map((t) =>
         t.id === visibleThread.id
           ? {
-              ...t,
-              messages: t.messages.map((m) =>
-                m.id === assistantMsgId
-                  ? {
-                      ...m,
-                      text: '',
-                      debate: {
-                        active: true,
-                        phase: 'preparing',
-                        round: 1,
-                        totalRounds: 3,
-                        statusText: 'Veloris 1.0, Claude Opus 5.5, GPT-5.2 and Gemini 4 Carbon are getting ready...',
-                        turns: [],
-                      },
-                    }
-                  : m,
-              ),
-            }
+            ...t,
+            messages: t.messages.map((m) =>
+              m.id === assistantMsgId
+                ? {
+                  ...m,
+                  text: '',
+                  debate: {
+                    active: true,
+                    phase: 'preparing',
+                    round: 1,
+                    totalRounds: 3,
+                    statusText: 'Veloris 1.0, Claude Opus 5.5, GPT-5.2 and Gemini 4 Carbon are getting ready...',
+                    turns: [],
+                  },
+                }
+                : m,
+            ),
+          }
           : t,
       ),
     );
@@ -1593,6 +1595,133 @@ export default function App() {
       prev.map((t) => (t.id === updatedThread.id ? updatedThread : t)),
     );
     void runAssistantCompletion(threadForApi, activeWrap, assistantPlaceholder);
+  };
+
+  const handleEditMessage = (messageId: string, newText: string, debate?: boolean) => {
+    if (!visibleThread || !activeWrap || isStreaming) return;
+    const cleanText = newText.trim();
+    if (!cleanText) return;
+
+    const msgIdx = visibleThread.messages.findIndex((m) => m.id === messageId);
+    if (msgIdx < 0) return;
+    const targetMsg = visibleThread.messages[msgIdx];
+    if (targetMsg.role !== 'user' || targetMsg.text.trim() === cleanText) return;
+
+    if (user && profile && !canSendMessage(profile.messagesUsed, effectiveUserQuota)) {
+      setActiveTab('billing');
+      return;
+    }
+    if (!user && guestQuota.used >= effectiveGuestQuota) {
+      openSignInPrompt('You have reached the 24h guest limit. Sign in with Google to continue.');
+      return;
+    }
+
+    userInteractedThreadRef.current = true;
+    const oldTail = visibleThread.messages.slice(msgIdx + 1);
+    const existingBranches =
+      targetMsg.branches && targetMsg.branches.length > 0
+        ? targetMsg.branches.map((b, idx) =>
+          idx === (targetMsg.activeBranchIndex ?? 0)
+            ? { ...b, text: targetMsg.text, tail: oldTail }
+            : b,
+        )
+        : [{ text: targetMsg.text, tail: oldTail }];
+
+    const nextBranches = [...existingBranches, { text: cleanText, tail: [] }];
+    const nextBranchIndex = nextBranches.length - 1;
+    const shouldUseDebate =
+      !isRoleplayThread(visibleThread) && (Boolean(debate) || Boolean(oldTail[0]?.debate));
+
+    const updatedUserMsg: ChatMessage = {
+      ...targetMsg,
+      text: cleanText,
+      branches: nextBranches,
+      activeBranchIndex: nextBranchIndex,
+    };
+
+    const prefix = visibleThread.messages.slice(0, msgIdx);
+    const now = Date.now();
+    const assistantPlaceholder: ChatMessage = {
+      id: `msg-a-${now}`,
+      role: 'assistant',
+      text: '',
+      createdAt: now,
+      mode: visibleThread.mode,
+      ...(shouldUseDebate
+        ? {
+          debate: {
+            active: true,
+            phase: 'preparing' as const,
+            round: 1,
+            totalRounds: 3,
+            statusText:
+              'Veloris 1.0, Claude Opus 5.5, GPT-5.2 and Gemini 4 Carbon are getting ready...',
+            turns: [],
+          },
+        }
+        : {}),
+    };
+
+    const baseMessages = [...prefix, updatedUserMsg];
+    const updatedThread: ChatThread = {
+      ...visibleThread,
+      messages: [...baseMessages, assistantPlaceholder],
+      updatedAt: now,
+    };
+
+    setThreads((prev) => prev.map((t) => (t.id === updatedThread.id ? updatedThread : t)));
+
+    if (shouldUseDebate) {
+      const priorHistory = prefix
+        .filter((m) => Boolean(m.text?.trim()))
+        .map((m) => ({ role: m.role, text: m.text }));
+      void runDebateStream(visibleThread.id, assistantPlaceholder.id, cleanText, priorHistory);
+      return;
+    }
+
+    const threadForApi: ChatThread = {
+      ...visibleThread,
+      messages: baseMessages,
+    };
+    void runAssistantCompletion(threadForApi, activeWrap, assistantPlaceholder);
+  };
+
+  const handleSwitchBranch = (messageId: string, targetIndex: number) => {
+    if (!visibleThread || isStreaming) return;
+    const msgIdx = visibleThread.messages.findIndex((m) => m.id === messageId);
+    if (msgIdx < 0) return;
+    const targetMsg = visibleThread.messages[msgIdx];
+    const branches = targetMsg.branches;
+    if (!branches || targetIndex < 0 || targetIndex >= branches.length) return;
+
+    const currentIdx = targetMsg.activeBranchIndex ?? 0;
+    if (currentIdx === targetIndex) return;
+
+    const currentTail = visibleThread.messages.slice(msgIdx + 1);
+    const syncedBranches = branches.map((b, idx) =>
+      idx === currentIdx ? { ...b, text: targetMsg.text, tail: currentTail } : b,
+    );
+    const chosen = syncedBranches[targetIndex];
+    const restoredUserMsg: ChatMessage = {
+      ...targetMsg,
+      text: chosen.text,
+      branches: syncedBranches,
+      activeBranchIndex: targetIndex,
+    };
+
+    const updatedMessages = [
+      ...visibleThread.messages.slice(0, msgIdx),
+      restoredUserMsg,
+      ...chosen.tail,
+    ];
+
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.id === visibleThread.id
+          ? { ...t, messages: updatedMessages, updatedAt: Date.now() }
+          : t,
+      ),
+    );
   };
 
   const handleStopStreaming = () => {
@@ -1877,18 +2006,23 @@ export default function App() {
   };
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
-  const [mobileViewportHeight, setMobileViewportHeight] = useState<number | null>(null);
+  const appRootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const vv = window.visualViewport;
     if (!vv) return;
     const syncViewport = () => {
+      const root = appRootRef.current;
+      if (!root) return;
       if (window.innerWidth >= 768) {
-        setMobileViewportHeight(null);
+        if (root.style.height) root.style.height = '';
         return;
       }
-      const keyboardLikelyOpen = window.innerHeight - vv.height > 110;
-      setMobileViewportHeight(keyboardLikelyOpen ? Math.round(vv.height) : null);
+      const keyboardLikelyOpen = window.innerHeight - vv.height > 12;
+      const nextHeight = keyboardLikelyOpen ? `${Math.round(vv.height)}px` : '';
+      if (root.style.height !== nextHeight) {
+        root.style.height = nextHeight;
+      }
       if (keyboardLikelyOpen && window.scrollY !== 0) {
         window.scrollTo(0, 0);
       }
@@ -1917,11 +2051,11 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div
-        style={mobileViewportHeight ? { height: `${mobileViewportHeight}px` } : undefined}
+        ref={appRootRef}
         className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden"
       >
         {/* Subtle Apple-grade Atmospheric Light Field for Frosted Glass Refraction */}
-        <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+        <div className="pointer-events-none fixed inset-x-0 top-0 h-[100lvh] overflow-hidden" aria-hidden="true">
           <div className="absolute -top-[18%] -left-[8%] w-[55vw] h-[55vw] max-w-[680px] max-h-[680px] rounded-full bg-[#DDD6FE]/55 dark:bg-[#4C1D95]/22 blur-[110px]" />
           <div className="absolute top-[28%] -right-[12%] w-[48vw] h-[48vw] max-w-[600px] max-h-[600px] rounded-full bg-[#E9D5FF]/45 dark:bg-[#5B21B6]/18 blur-[120px]" />
           <div className="absolute -bottom-[20%] left-[25%] w-[45vw] h-[45vw] max-w-[540px] max-h-[540px] rounded-full bg-[#E0E7FF]/45 dark:bg-[#312E81]/18 blur-[110px]" />
@@ -1990,13 +2124,19 @@ export default function App() {
                 onDismiss={handleDismissNotification}
               />
             )}
-            {activeTab === 'billing' ? (
+            {activeTab === 'billing' || (activeTab === 'settings' && settingsPage !== 'root') ? (
               <motion.button
                 type="button"
                 whileHover={{ scale: 1.03 }}
                 whileTap={{ scale: 0.94 }}
                 transition={VESPER_BOUNCE_SPRING}
-                onClick={() => setActiveTab('settings')}
+                onClick={() => {
+                  if (activeTab === 'billing') {
+                    setActiveTab('settings');
+                  } else {
+                    setSettingsPage('root');
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
               >
                 <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
@@ -2054,6 +2194,9 @@ export default function App() {
                 if (tab === 'roleplay') {
                   setActiveRpThreadId(null);
                 }
+                if (tab === 'settings') {
+                  setSettingsPage('root');
+                }
                 setActiveTab(tab);
               }}
               onSelectThread={(id) => {
@@ -2073,7 +2216,10 @@ export default function App() {
               onNewThread={() => handleNewThread()}
               onTogglePin={handleTogglePinThread}
               onDeleteThread={handleDeleteThread}
-              onOpenSettings={() => setActiveTab('settings')}
+              onOpenSettings={() => {
+                setSettingsPage('root');
+                setActiveTab('settings');
+              }}
               onRequireSignIn={openSignInPrompt}
               onSignOut={handleSignOut}
               mobileOpen={mobileDrawerOpen}
@@ -2121,6 +2267,8 @@ export default function App() {
                   onRedoDebate={handleRedoDebate}
                   onStopStreaming={handleStopStreaming}
                   onRegenerateLast={handleRegenerateLast}
+                  onEditMessage={handleEditMessage}
+                  onSwitchBranch={handleSwitchBranch}
                   onChangeMode={handleChangeThreadMode}
                 />
               </motion.div>
@@ -2177,6 +2325,8 @@ export default function App() {
                         onSendMessage={handleSendMessage}
                         onStopStreaming={handleStopStreaming}
                         onRegenerateLast={handleRegenerateLast}
+                        onEditMessage={handleEditMessage}
+                        onSwitchBranch={handleSwitchBranch}
                         onChangeMode={handleChangeThreadMode}
                       />
                     );
@@ -2216,6 +2366,8 @@ export default function App() {
                 className="flex-1 min-w-0 h-full"
               >
                 <SettingsView
+                  page={settingsPage}
+                  onChangePage={setSettingsPage}
                   settings={settings}
                   personalization={personalization}
                   threads={threads}

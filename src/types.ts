@@ -2,6 +2,8 @@ export type ReasoningMode = 'instant' | 'balanced' | 'deep';
 
 export type TabId = 'chat' | 'roleplay' | 'billing' | 'settings';
 
+export type SettingsPage = 'root' | 'custom-prompt' | 'personalization' | 'general' | 'data';
+
 export type WrapCategory = 'All' | 'Writing' | 'Engineering' | 'Strategy' | 'Custom';
 
 export type PlanId = 'starter' | 'pro' | 'team';
@@ -28,6 +30,9 @@ export interface PersonalizationPrefs {
   nickname: string;
   chatVibe: ChatVibe;
   rpRichNarration: boolean;
+  customPromptEnabled?: boolean;
+  customInstructions?: string;
+  aboutUser?: string;
   birthday?: string; // "MM-DD"
   birthYear?: number;
   birthdayLockedUntil?: number;
@@ -126,6 +131,11 @@ export interface DebateState {
   error?: string;
 }
 
+export interface MessageBranch {
+  text: string;
+  tail: ChatMessage[];
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -139,6 +149,8 @@ export interface ChatMessage {
   latencyMs?: number;
   mode?: ReasoningMode;
   error?: string;
+  branches?: MessageBranch[];
+  activeBranchIndex?: number;
 }
 
 export interface ChatThread {

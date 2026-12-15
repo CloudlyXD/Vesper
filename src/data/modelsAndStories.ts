@@ -27,6 +27,9 @@ export const DEFAULT_PERSONALIZATION: PersonalizationPrefs = {
   nickname: '',
   chatVibe: 'natural',
   rpRichNarration: true,
+  customPromptEnabled: true,
+  customInstructions: '',
+  aboutUser: '',
 };
 
 export const EVERYDAY_QUICK_STARTERS: Array<{
@@ -34,27 +37,27 @@ export const EVERYDAY_QUICK_STARTERS: Array<{
   label: string;
   prompt: string;
 }> = [
-  {
-    id: 'write',
-    label: 'Help me write',
-    prompt: 'Help me write a thoughtful, natural message I have been putting off — ask me 2 quick questions first so you nail the tone.',
-  },
-  {
-    id: 'plan',
-    label: 'Plan my week',
-    prompt: 'Help me organize a realistic, low-stress 3-day weekend plan with food, downtime, and one memorable outing.',
-  },
-  {
-    id: 'explain',
-    label: 'Explain simply',
-    prompt: 'Explain how sleep cycles and caffeine actually affect energy levels, using an easy everyday analogy.',
-  },
-  {
-    id: 'cook',
-    label: 'Dinner ideas',
-    prompt: 'Give me 4 fast, delicious weeknight dinner ideas I can make in under 25 minutes with normal pantry ingredients.',
-  },
-];
+    {
+      id: 'write',
+      label: 'Help me write',
+      prompt: 'Help me write a thoughtful, natural message I have been putting off — ask me 2 quick questions first so you nail the tone.',
+    },
+    {
+      id: 'plan',
+      label: 'Plan my week',
+      prompt: 'Help me organize a realistic, low-stress 3-day weekend plan with food, downtime, and one memorable outing.',
+    },
+    {
+      id: 'explain',
+      label: 'Explain simply',
+      prompt: 'Explain how sleep cycles and caffeine actually affect energy levels, using an easy everyday analogy.',
+    },
+    {
+      id: 'cook',
+      label: 'Dinner ideas',
+      prompt: 'Give me 4 fast, delicious weeknight dinner ideas I can make in under 25 minutes with normal pantry ingredients.',
+    },
+  ];
 
 export const ROLEPLAY_GENRES: RoleplayGenre[] = [
   'All',
@@ -86,37 +89,37 @@ export const RP_COVER_GRADIENTS: Array<{
   gradient: string;
   accentHex: string;
 }> = [
-  {
-    label: 'Midnight Plum',
-    gradient: 'from-[#3B1764] via-[#6D28D9] to-[#1E1035]',
-    accentHex: '#A78BFA',
-  },
-  {
-    label: 'Crimson Velvet',
-    gradient: 'from-[#6B1033] via-[#BE185D] to-[#240B1A]',
-    accentHex: '#F472B6',
-  },
-  {
-    label: 'Rainy Noir',
-    gradient: 'from-[#0F172A] via-[#312E81] to-[#09090B]',
-    accentHex: '#818CF8',
-  },
-  {
-    label: 'Emerald Dusk',
-    gradient: 'from-[#064E3B] via-[#0F766E] to-[#081C18]',
-    accentHex: '#34D399',
-  },
-  {
-    label: 'Solar Amber',
-    gradient: 'from-[#7C2D12] via-[#D97706] to-[#271006]',
-    accentHex: '#FBBF24',
-  },
-  {
-    label: 'Starlight Cyan',
-    gradient: 'from-[#164E63] via-[#2563EB] to-[#0B1120]',
-    accentHex: '#38BDF8',
-  },
-];
+    {
+      label: 'Midnight Plum',
+      gradient: 'from-[#3B1764] via-[#6D28D9] to-[#1E1035]',
+      accentHex: '#A78BFA',
+    },
+    {
+      label: 'Crimson Velvet',
+      gradient: 'from-[#6B1033] via-[#BE185D] to-[#240B1A]',
+      accentHex: '#F472B6',
+    },
+    {
+      label: 'Rainy Noir',
+      gradient: 'from-[#0F172A] via-[#312E81] to-[#09090B]',
+      accentHex: '#818CF8',
+    },
+    {
+      label: 'Emerald Dusk',
+      gradient: 'from-[#064E3B] via-[#0F766E] to-[#081C18]',
+      accentHex: '#34D399',
+    },
+    {
+      label: 'Solar Amber',
+      gradient: 'from-[#7C2D12] via-[#D97706] to-[#271006]',
+      accentHex: '#FBBF24',
+    },
+    {
+      label: 'Starlight Cyan',
+      gradient: 'from-[#164E63] via-[#2563EB] to-[#0B1120]',
+      accentHex: '#38BDF8',
+    },
+  ];
 
 export const CURATED_RP_STORIES: RoleplayStory[] = [
   {
@@ -285,8 +288,23 @@ export function buildPersonalizationInstruction(
       break;
   }
 
-  if (additions.length === 0) return baseInstruction;
-  return `${baseInstruction}\n\nUser Preferences:\n- ${additions.join('\n- ')}`;
+  let result = baseInstruction;
+  if (additions.length > 0) {
+    result = `${result}\n\nUser Preferences:\n- ${additions.join('\n- ')}`;
+  }
+
+  if (prefs.customPromptEnabled !== false) {
+    const about = prefs.aboutUser?.trim().slice(0, 600);
+    const instructions = prefs.customInstructions?.trim().slice(0, 1500);
+    if (about) {
+      result = `${result}\n\nAbout the User:\n${about}`;
+    }
+    if (instructions) {
+      result = `${result}\n\nCustom Instructions from the User (follow these closely):\n${instructions}`;
+    }
+  }
+
+  return result;
 }
 
 export function buildRoleplayInstruction(

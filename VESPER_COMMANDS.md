@@ -45,3 +45,9 @@ Flip `SHOW_BIRTHDAY_RESET_TEST_BUTTON = false` (or remove the temporary Reset bu
 | `SHOW_THOUGHT_DIVIDERS` | `src/components/ThinkingBlock.tsx` | `true` | Shows hairline dividers around `ThinkingBlock` (`false` = remove dividers) |
 | `SHOW_BIRTHDAY_RESET_TEST_BUTTON` | `src/components/SettingsView.tsx` | `true` | Shows temporary `Reset` button next to locked birthday for testing (`false` = remove) |
 | `ENABLE_BIRTHDAY_CARD_TILT` | `src/components/BirthdayGiftBox.tsx` | `false` | Disables tilt wobble when tapping the sealed birthday card (`true` = restore tilt) |
+| `SHOW_RESPONSE_META_DETAILS` | `src/components/ChatView.tsx` | `false` | Hides reasoning mode (`Balanced`, etc.) & response latency (`1.2s`) next to `Veloris` (`true` = show) |
+
+---
+
+## Later / TODO
+- [ ] Add `branches_json` column to `vesper_messages` in Supabase (`supabase/schema.sql`, `serverDb.ts`, `src/lib/cloudStore.ts`) so prompt edit branches (`< 1 / 2 >`) sync across multiple devices, not just `localStorage`.
