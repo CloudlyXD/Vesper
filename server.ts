@@ -32,6 +32,159 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+const NVIDIA_INVOKE_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const NVIDIA_MODEL_ID = 'moonshotai/kimi-k3.1-pro';
+const DEFAULT_NVIDIA_MODELS = [
+  'moonshotai/kimi-k3.1-pro',
+  'deepseek-ai/deepseek-v4.1-flash',
+  'qwen/qwen4-35b-a3b',
+];
+
+function getNvidiaApiKey(): string {
+  return process.env.NVIDIA_API_KEY?.trim() || process.env.NGC_API_KEY?.trim() || '';
+}
+
+function getNvidiaModels(): string[] {
+  const configured = process.env.NVIDIA_MODELS?.split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  return configured && configured.length > 0 ? configured : DEFAULT_NVIDIA_MODELS;
+}
+
+async function fetchNvidiaChatCompletion(params: {
+  apiKey: string;
+  body: Record<string, unknown>;
+  accept: 'application/json' | 'text/event-stream';
+}): Promise<{ res: globalThis.Response; model: string }> {
+  const models = getNvidiaModels();
+  let lastRes: globalThis.Response | null = null;
+
+  for (const model of models) {
+    let payload: Record<string, unknown> = { ...params.body, model };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await fetch(NVIDIA_INVOKE_URL, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.apiKey}`,
+          'Content-Type': 'application/json',
+          Accept: params.accept,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (res.ok) {
+        return { res, model };
+      }
+
+      lastRes = res;
+      if ((res.status === 400 || res.status === 422) && 'reasoning_effort' in payload && attempt === 0) {
+        const { reasoning_effort: _ignored, ...withoutEffort } = payload;
+        payload = withoutEffort;
+        continue;
+      }
+      // On 503 queue max_wait_ms, NVIDIA already waited ~15s on this model's GPU queue — jump straight to next model
+      if (res.status === 503 || res.status === 404 || res.status === 429) {
+        console.warn(`[Vesper] NVIDIA ${model} returned HTTP ${res.status}; trying next NVIDIA fallback...`);
+        break;
+      }
+      if ((res.status === 502 || res.status === 504) && attempt === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        continue;
+      }
+      break;
+    }
+  }
+
+  return { res: lastRes!, model: models[models.length - 1] ?? NVIDIA_MODEL_ID };
+}
+
+async function callNvidiaSimpleText(params: {
+  apiKey: string;
+  system?: string;
+  prompt: string;
+  temperature?: number;
+  maxTokens?: number;
+}): Promise<string> {
+  const msgs: Array<{ role: string; content: string }> = [];
+  if (params.system) msgs.push({ role: 'system', content: params.system });
+  msgs.push({ role: 'user', content: params.prompt });
+
+  const { res } = await fetchNvidiaChatCompletion({
+    apiKey: params.apiKey,
+    accept: 'application/json',
+    body: {
+      messages: msgs,
+      max_tokens: params.maxTokens ?? 1024,
+      ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+      seed: 0,
+      stream: false,
+      reasoning_effort: 'low',
+    },
+  });
+  if (!res.ok) {
+    throw new Error(`NVIDIA API HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return (data.choices?.[0]?.message?.content ?? '').trim();
+}
+
+async function streamNvidiaSimpleDeltas(params: {
+  apiKey: string;
+  system?: string;
+  prompt: string;
+  temperature?: number;
+  maxTokens?: number;
+  onDelta: (delta: string) => void;
+}): Promise<void> {
+  const msgs: Array<{ role: string; content: string }> = [];
+  if (params.system) msgs.push({ role: 'system', content: params.system });
+  msgs.push({ role: 'user', content: params.prompt });
+
+  const { res } = await fetchNvidiaChatCompletion({
+    apiKey: params.apiKey,
+    accept: 'text/event-stream',
+    body: {
+      messages: msgs,
+      max_tokens: params.maxTokens ?? 1024,
+      ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+      seed: 0,
+      stream: true,
+      reasoning_effort: 'low',
+    },
+  });
+  if (!res.ok || !res.body) {
+    throw new Error(`NVIDIA API HTTP ${res.status}`);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const payloadStr = trimmed.slice(5).trim();
+      if (!payloadStr || payloadStr === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(payloadStr) as {
+          choices?: Array<{ delta?: { content?: string } }>;
+        };
+        const delta = parsed.choices?.[0]?.delta?.content ?? '';
+        if (delta) params.onDelta(delta);
+      } catch {
+        // Ignore partial keepalive frames
+      }
+    }
+  }
+}
+
 const VALID_MODES = new Set<ReasoningMode>(['instant', 'balanced', 'deep']);
 
 function getFirebaseAdminApp(): FirebaseAdminApp | null {
@@ -420,13 +573,74 @@ function resolveModelConfig(mode: ReasoningMode | undefined) {
   return baseConfig;
 }
 
+const MODEL_COOLDOWN_MS = 60_000;
+const modelCooldownUntil = new Map<string, number>();
+let recoveryProbeTimer: NodeJS.Timeout | null = null;
+
+function isModelOnCooldown(model: string): boolean {
+  const until = modelCooldownUntil.get(model);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    modelCooldownUntil.delete(model);
+    return false;
+  }
+  return true;
+}
+
+function schedulePrimaryRecoveryProbe() {
+  if (recoveryProbeTimer) return;
+  recoveryProbeTimer = setTimeout(async () => {
+    recoveryProbeTimer = null;
+    const primary = TEMPORARY_MODEL_OVERRIDE;
+    if (!primary || !modelCooldownUntil.has(primary)) return;
+
+    const apiKeys = getApiKeys();
+    if (apiKeys.length === 0) return;
+
+    try {
+      const ai = createAiClient(apiKeys[0]);
+      await ai.models.generateContent({
+        model: primary,
+        contents: 'hi',
+        config: {
+          maxOutputTokens: 1,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        },
+      });
+      modelCooldownUntil.delete(primary);
+      console.log(`[Vesper] Circuit closed: ${primary} recovered and is back online!`);
+    } catch {
+      modelCooldownUntil.set(primary, Date.now() + MODEL_COOLDOWN_MS);
+      schedulePrimaryRecoveryProbe();
+    }
+  }, MODEL_COOLDOWN_MS);
+}
+
+function tripModelCooldown(model: string, status: number) {
+  if (status === 429 || status === 500 || status === 502 || status === 503 || status === 504) {
+    modelCooldownUntil.set(model, Date.now() + MODEL_COOLDOWN_MS);
+    if (model === TEMPORARY_MODEL_OVERRIDE) {
+      schedulePrimaryRecoveryProbe();
+    }
+  }
+}
+
 function resolveFallbackConfigs(mode: ReasoningMode | undefined) {
   const primary = resolveModelConfig(mode);
-  const instant = resolveModelConfig('instant');
-  if (primary.model === instant.model) {
-    return [primary];
-  }
-  return [primary, instant];
+  const candidates = [
+    primary,
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-4-hydrogen', thinkingLevel: primary.thinkingLevel },
+  ];
+  const seen = new Set<string>();
+  const unique = candidates.filter((c) => {
+    if (seen.has(c.model)) return false;
+    seen.add(c.model);
+    return true;
+  });
+  // Skip models currently on cooldown so requests switch instantaneously in 0ms
+  const healthy = unique.filter((c) => !isModelOnCooldown(c.model));
+  return healthy.length > 0 ? healthy : unique;
 }
 
 function formatGeminiError(err: unknown): { status: number; message: string } {
@@ -860,7 +1074,8 @@ async function startServer() {
     }
 
     const apiKeys = getApiKeys();
-    if (apiKeys.length === 0) {
+    const nvidiaApiKey = process.env.NVIDIA_API_KEY?.trim() || process.env.NGC_API_KEY?.trim() || '';
+    if (apiKeys.length === 0 && !nvidiaApiKey) {
       res.status(503).json({
         error: 'Vesper AI engine is temporarily offline. Please try again shortly.',
       });
@@ -870,6 +1085,34 @@ async function startServer() {
     const fallbackConfigs = resolveFallbackConfigs(mode);
     const contents = buildContents(messages);
     const trimmedSystem = typeof systemInstruction === 'string' ? systemInstruction.trim().slice(0, 4000) : '';
+
+    const buildNvidiaMessages = (extraSystem?: string) => {
+      const sys = [trimmedSystem, extraSystem].filter(Boolean).join('\n\n');
+      const out: Array<Record<string, unknown>> = [];
+      if (sys) {
+        out.push({ role: 'system', content: sys });
+      }
+      for (const m of messages) {
+        if (m.image?.data && m.image?.mimeType) {
+          out.push({
+            role: m.role,
+            content: [
+              ...(m.text?.trim() ? [{ type: 'text', text: m.text }] : []),
+              {
+                type: 'image_url',
+                image_url: { url: `data:${m.image.mimeType};base64,${m.image.data}` },
+              },
+            ],
+          });
+        } else {
+          out.push({ role: m.role, content: m.text ?? '' });
+        }
+      }
+      return out;
+    };
+
+    const nvidiaModelId = 'moonshotai/kimi-k3.1-pro';
+    const nvidiaReasoningEffort = mode === 'deep' ? 'high' : mode === 'balanced' ? 'medium' : 'low';
 
     if (!stream) {
       const startedAt = Date.now();
@@ -920,11 +1163,70 @@ async function startServer() {
           } catch (err) {
             lastErr = err;
             const formatted = formatGeminiError(err);
+            tripModelCooldown(cfg.model, formatted.status);
             if (formatted.status === 403) {
               deadKeys.add(keyIdx);
             }
             console.warn(`[Vesper] Chat failed on key #${keyIdx + 1} (${cfg.model}, HTTP ${formatted.status}); trying next fallback...`);
           }
+        }
+      }
+
+      // Seamless NVIDIA Kimi fallback if all Gemini keys/models failed
+      if (nvidiaApiKey) {
+        try {
+          console.warn('[Vesper] All Gemini models failed; falling back to NVIDIA Kimi (non-stream)...');
+          const nvRes = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${nvidiaApiKey}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+            },
+            body: JSON.stringify({
+              messages: buildNvidiaMessages(),
+              model: nvidiaModelId,
+              max_tokens: 16384,
+              seed: 0,
+              stream: false,
+              reasoning_effort: nvidiaReasoningEffort,
+            }),
+          });
+          if (nvRes.ok) {
+            const nvData = (await nvRes.json()) as {
+              choices?: Array<{ message?: { content?: string } }>;
+            };
+            const replyText = nvData.choices?.[0]?.message?.content ?? '';
+            if (replyText) {
+              const latencyMs = Date.now() - startedAt;
+              const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+              void recordChatExchange({
+                uid: authedUser?.uid,
+                email: authedUser?.email,
+                name: authedUser?.name,
+                ip: getClientIp(req),
+                fingerprint: req.header('x-guest-fingerprint'),
+                threadId,
+                threadTitle,
+                wrapId,
+                wrapName,
+                mode,
+                userText: lastUserMsg,
+                assistantText: replyText,
+                model: nvidiaModelId,
+                latencyMs,
+              });
+              res.json({
+                text: replyText,
+                model: nvidiaModelId,
+                latencyMs,
+                ...(updatedGuestQuota ? { guestQuota: updatedGuestQuota } : {}),
+              });
+              return;
+            }
+          }
+        } catch (nvErr) {
+          console.error('[Vesper] NVIDIA Kimi fallback failed:', nvErr);
         }
       }
 
@@ -1200,11 +1502,247 @@ async function startServer() {
             return;
           }
           const formatted = formatGeminiError(err);
+          tripModelCooldown(cfg.model, formatted.status);
           if (formatted.status === 403) {
             deadKeys.add(keyIdx);
           }
           console.warn(`[Vesper] Stream failed on key #${keyIdx + 1} (${cfg.model}, HTTP ${formatted.status}); trying next fallback...`);
         }
+      }
+    }
+
+    // Seamless NVIDIA Kimi streaming fallback (full tool calling + reasoning + multimodal + web search)
+    if (nvidiaApiKey && !emittedAnyDelta) {
+      try {
+        console.warn('[Vesper] All Gemini streams failed; switching seamlessly to NVIDIA Kimi...');
+        const nvSearchQueries: string[] = [];
+        const nvSearchSources: Array<{ title: string; url: string; domain: string; snippet?: string }> = [];
+        const nvSeenUrls = new Set<string>();
+        const searchDirective = tavilyApiKey
+          ? 'You have access to a live `web_search` tool. Use it automatically whenever the user asks about recent events, current winners/scores, live prices, weather, or anything that may have changed. Cite sources naturally with markdown links when using search results.'
+          : '';
+        const nvLoopMessages: Array<Record<string, unknown>> = buildNvidiaMessages(searchDirective);
+        const nvWebTool = {
+          type: 'function',
+          function: {
+            name: 'web_search',
+            description:
+              'Search the live web for up-to-date facts, current events, sports scores/winners, prices, weather, recent releases, or anything that may have changed after your knowledge cutoff.',
+            parameters: {
+              type: 'object',
+              properties: {
+                query: {
+                  type: 'string',
+                  description: 'Concise, specific search query to look up on the web.',
+                },
+              },
+              required: ['query'],
+            },
+          },
+        };
+
+        let fullStreamed = '';
+        let fullThoughts = '';
+        let firstThoughtAt: number | null = null;
+        let firstAnswerAt: number | null = null;
+        const canThink = mode !== 'instant';
+
+        let usedNvidiaModel = nvidiaModelId;
+        for (let round = 0; round < 4; round++) {
+          const forceSearchThisTurn = Boolean(tavilyApiKey && effectiveForceWebSearch && round === 0);
+          const { res: nvRes, model: activeNvModel } = await fetchNvidiaChatCompletion({
+            apiKey: nvidiaApiKey,
+            accept: 'text/event-stream',
+            body: {
+              messages: nvLoopMessages,
+              max_tokens: 16384,
+              seed: 0,
+              stream: true,
+              reasoning_effort: nvidiaReasoningEffort,
+              ...(tavilyApiKey
+                ? {
+                    tools: [nvWebTool],
+                    tool_choice: forceSearchThisTurn
+                      ? { type: 'function', function: { name: 'web_search' } }
+                      : 'auto',
+                  }
+                : {}),
+            },
+          });
+          usedNvidiaModel = activeNvModel;
+
+          if (!nvRes.ok || !nvRes.body) {
+            const errBody = await nvRes.text().catch(() => '');
+            console.error(`[Vesper] NVIDIA Kimi stream HTTP ${nvRes.status}:`, errBody.slice(0, 300));
+            break;
+          }
+
+          const reader = nvRes.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          const toolCallsByIdx = new Map<number, { id: string; name: string; arguments: string }>();
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n');
+            buffer = lines.pop() ?? '';
+
+            for (const line of lines) {
+              const trimmed = line.trim();
+              if (!trimmed.startsWith('data:')) continue;
+              const payloadStr = trimmed.slice(5).trim();
+              if (!payloadStr || payloadStr === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(payloadStr) as {
+                  choices?: Array<{
+                    delta?: {
+                      content?: string;
+                      reasoning_content?: string;
+                      reasoning?: string;
+                      tool_calls?: Array<{
+                        index?: number;
+                        id?: string;
+                        function?: { name?: string; arguments?: string };
+                      }>;
+                    };
+                  }>;
+                };
+                const delta = parsed.choices?.[0]?.delta;
+                if (!delta) continue;
+
+                if (Array.isArray(delta.tool_calls)) {
+                  for (const tc of delta.tool_calls) {
+                    const idx = tc.index ?? 0;
+                    const existing = toolCallsByIdx.get(idx) ?? {
+                      id: tc.id || `call_${round}_${idx}`,
+                      name: '',
+                      arguments: '',
+                    };
+                    if (tc.id) existing.id = tc.id;
+                    if (tc.function?.name) existing.name += tc.function.name;
+                    if (tc.function?.arguments) existing.arguments += tc.function.arguments;
+                    toolCallsByIdx.set(idx, existing);
+                  }
+                }
+
+                const thoughtText = delta.reasoning_content ?? delta.reasoning ?? '';
+                if (thoughtText && canThink) {
+                  if (firstThoughtAt === null) firstThoughtAt = Date.now();
+                  emittedAnyDelta = true;
+                  fullThoughts += thoughtText;
+                  res.write(`data: ${JSON.stringify({ type: 'thought', text: thoughtText })}\n\n`);
+                }
+
+                if (delta.content) {
+                  if (firstAnswerAt === null) firstAnswerAt = Date.now();
+                  emittedAnyDelta = true;
+                  fullStreamed += delta.content;
+                  res.write(`data: ${JSON.stringify({ type: 'delta', text: delta.content })}\n\n`);
+                }
+              } catch {
+                // Ignore partial/keepalive SSE frames
+              }
+            }
+          }
+
+          const calls = Array.from(toolCallsByIdx.values()).filter((c) => c.name === 'web_search');
+          if (calls.length === 0 || !tavilyApiKey || round === 3) {
+            break;
+          }
+
+          nvLoopMessages.push({
+            role: 'assistant',
+            content: null,
+            tool_calls: calls.map((c) => ({
+              id: c.id,
+              type: 'function',
+              function: { name: c.name, arguments: c.arguments || '{}' },
+            })),
+          });
+
+          let ranAnySearch = false;
+          for (const call of calls) {
+            let query = '';
+            try {
+              const args = JSON.parse(call.arguments || '{}') as { query?: unknown };
+              if (typeof args.query === 'string') query = args.query.trim();
+            } catch {
+              query = '';
+            }
+            if (!query) continue;
+            ranAnySearch = true;
+            emittedAnyDelta = true;
+            if (!nvSearchQueries.includes(query)) nvSearchQueries.push(query);
+            res.write(`data: ${JSON.stringify({ type: 'search_start', query })}\n\n`);
+            const sources = await runTavilySearch(query);
+            for (const src of sources) {
+              if (!nvSeenUrls.has(src.url)) {
+                nvSeenUrls.add(src.url);
+                nvSearchSources.push(src);
+              }
+            }
+            res.write(`data: ${JSON.stringify({ type: 'search_results', query, sources })}\n\n`);
+            nvLoopMessages.push({
+              role: 'tool',
+              tool_call_id: call.id,
+              content: JSON.stringify({ query, results: sources }),
+            });
+          }
+
+          if (!ranAnySearch) {
+            break;
+          }
+        }
+
+        if (fullStreamed || fullThoughts) {
+          const latencyMs = Date.now() - startedAt;
+          const thinkingMs =
+            firstThoughtAt !== null
+              ? Math.max(0, (firstAnswerAt ?? Date.now()) - firstThoughtAt)
+              : undefined;
+          void recordChatExchange({
+            uid: authedUser?.uid,
+            email: authedUser?.email,
+            name: authedUser?.name,
+            ip: getClientIp(req),
+            fingerprint: req.header('x-guest-fingerprint'),
+            threadId,
+            threadTitle,
+            wrapId,
+            wrapName,
+            mode,
+            userText: lastUserText,
+            assistantText: fullStreamed,
+            ...(fullThoughts ? { thoughts: fullThoughts } : {}),
+            ...(thinkingMs !== undefined ? { thinkingMs } : {}),
+            ...(nvSearchQueries.length > 0
+              ? {
+                  webSearch: {
+                    queries: nvSearchQueries,
+                    sources: nvSearchSources,
+                    status: 'done' as const,
+                  },
+                }
+              : {}),
+            model: usedNvidiaModel,
+            latencyMs,
+          });
+          res.write(
+            `data: ${JSON.stringify({
+              type: 'done',
+              model: usedNvidiaModel,
+              latencyMs,
+              ...(thinkingMs !== undefined ? { thinkingMs } : {}),
+              ...(updatedGuestQuota ? { guestQuota: updatedGuestQuota } : {}),
+            })}\n\n`,
+          );
+          res.end();
+          return;
+        }
+      } catch (nvErr) {
+        console.error('[Vesper] NVIDIA Kimi streaming fallback failed:', nvErr);
       }
     }
 
@@ -1227,7 +1765,8 @@ async function startServer() {
     }
 
     const apiKeys = getApiKeys();
-    if (apiKeys.length === 0) {
+    const nvidiaApiKey = getNvidiaApiKey();
+    if (apiKeys.length === 0 && !nvidiaApiKey) {
       res.status(503).json({
         error: 'Vesper AI engine is temporarily offline. Please try again shortly.',
       });
@@ -1235,24 +1774,44 @@ async function startServer() {
     }
 
     const safeWrapName = typeof wrapName === 'string' ? wrapName.trim().slice(0, 80) : '';
+    const enhancePrompt = `Rewrite and sharpen this user prompt for an AI assistant${safeWrapName ? ` acting as "${safeWrapName}"` : ''}. Keep the user's exact intent, make constraints crisp, and output ONLY the improved prompt text without quotes or preamble.\n\nDraft:\n${draft.trim()}`;
     let lastErr: unknown = null;
 
-    for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+    const enhanceModels = Array.from(
+      new Set([TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']),
+    ).filter((m, _, arr) => !isModelOnCooldown(m) || arr.every((x) => isModelOnCooldown(x)));
+    for (const gemModel of enhanceModels) {
+      for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+        try {
+          const ai = createAiClient(apiKeys[keyIdx]);
+          const response = await ai.models.generateContent({
+            model: gemModel,
+            contents: enhancePrompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            },
+          });
+          res.json({ enhanced: (response.text ?? draft).trim() });
+          return;
+        } catch (err) {
+          lastErr = err;
+          const formatted = formatGeminiError(err);
+          console.warn(`[Vesper] Enhance failed on key #${keyIdx + 1} (${gemModel}, HTTP ${formatted.status}); trying next fallback...`);
+        }
+      }
+    }
+
+    if (nvidiaApiKey) {
       try {
-        const ai = createAiClient(apiKeys[keyIdx]);
-        const response = await ai.models.generateContent({
-          model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
-          contents: `Rewrite and sharpen this user prompt for an AI assistant${safeWrapName ? ` acting as "${safeWrapName}"` : ''}. Keep the user's exact intent, make constraints crisp, and output ONLY the improved prompt text without quotes or preamble.\n\nDraft:\n${draft.trim()}`,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
+        const enhanced = await callNvidiaSimpleText({
+          apiKey: nvidiaApiKey,
+          prompt: enhancePrompt,
+          maxTokens: 1024,
         });
-        res.json({ enhanced: (response.text ?? draft).trim() });
+        res.json({ enhanced: enhanced || draft.trim() });
         return;
-      } catch (err) {
-        lastErr = err;
-        const formatted = formatGeminiError(err);
-        console.warn(`[Vesper] Enhance failed on key #${keyIdx + 1} (HTTP ${formatted.status}); trying next key...`);
+      } catch (nvErr) {
+        console.error('[Vesper] NVIDIA Kimi enhance fallback failed:', nvErr);
       }
     }
 
@@ -1266,7 +1825,8 @@ async function startServer() {
       typeof body.nickname === 'string' ? body.nickname.trim().slice(0, 60) : '';
 
     const apiKeys = getApiKeys();
-    if (apiKeys.length === 0) {
+    const nvidiaApiKey = getNvidiaApiKey();
+    if (apiKeys.length === 0 && !nvidiaApiKey) {
       res.status(503).json({ error: 'Birthday wish engine offline.' });
       return;
     }
@@ -1276,23 +1836,44 @@ async function startServer() {
     }. Length MUST be between 110 and 200 words across 2 short paragraphs. Keep it human, witty, and grounded — no generic clichés, no emojis, no markdown headings, and no mention of gifts or rewards. Output ONLY the wish text.`;
 
     let lastErr: unknown = null;
-    for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+    const wishModels = Array.from(
+      new Set([TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']),
+    ).filter((m, _, arr) => !isModelOnCooldown(m) || arr.every((x) => isModelOnCooldown(x)));
+    for (const gemModel of wishModels) {
+      for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
+        try {
+          const ai = createAiClient(apiKeys[keyIdx]);
+          const response = await ai.models.generateContent({
+            model: gemModel,
+            contents: prompt,
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+            },
+          });
+          const wish = (response.text ?? '').trim();
+          if (wish) {
+            res.json({ wish });
+            return;
+          }
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+    }
+
+    if (nvidiaApiKey) {
       try {
-        const ai = createAiClient(apiKeys[keyIdx]);
-        const response = await ai.models.generateContent({
-          model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
-          contents: prompt,
-          config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
+        const wish = await callNvidiaSimpleText({
+          apiKey: nvidiaApiKey,
+          prompt,
+          maxTokens: 512,
         });
-        const wish = (response.text ?? '').trim();
         if (wish) {
           res.json({ wish });
           return;
         }
-      } catch (err) {
-        lastErr = err;
+      } catch (nvErr) {
+        console.error('[Vesper] NVIDIA Kimi birthday fallback failed:', nvErr);
       }
     }
 
@@ -1331,7 +1912,8 @@ async function startServer() {
         : '';
 
     const apiKeys = getApiKeys();
-    if (apiKeys.length === 0) {
+    const nvidiaApiKey = getNvidiaApiKey();
+    if (apiKeys.length === 0 && !nvidiaApiKey) {
       res.status(503).json({ error: 'Vesper AI engine is temporarily offline.' });
       return;
     }
@@ -1464,53 +2046,84 @@ async function startServer() {
             let headerBuffer = '';
             let tagParsed = isOpening;
 
-            await runWithNextKey(async (ai) => {
-              const stream = await ai.models.generateContentStream({
-                model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
-                contents: turnPrompt,
-                config: {
-                  systemInstruction: debater.system,
-                  temperature: debater.temperature,
-                  maxOutputTokens: 220,
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-                },
-              });
-              for await (const chunk of stream) {
-                const rawDelta = chunk.text ?? '';
-                if (!rawDelta) continue;
+            const handleTurnDelta = (rawDelta: string) => {
+              if (!rawDelta) return;
 
-                if (!tagParsed) {
-                  headerBuffer += rawDelta;
-                  const match = headerBuffer.match(/^\s*\[(ATTACK|DEFEND|CONCEDE|PIVOT)\]\s*/i);
-                  if (match) {
-                    resolvedStance = match[1].toLowerCase() as typeof resolvedStance;
-                    tagParsed = true;
-                    const remainder = headerBuffer.slice(match[0].length);
-                    headerBuffer = '';
-                    sendEvent({
-                      type: 'debate_turn_end',
-                      turnId,
-                      stance: resolvedStance,
-                      targetId: prevDebater?.id,
-                      status: 'streaming',
-                    });
-                    if (remainder) {
-                      fullTurnText += remainder;
-                      sendEvent({ type: 'debate_turn_delta', turnId, delta: remainder });
-                    }
-                  } else if (headerBuffer.length > 24 && !headerBuffer.trimStart().startsWith('[')) {
-                    tagParsed = true;
-                    fullTurnText += headerBuffer;
-                    sendEvent({ type: 'debate_turn_delta', turnId, delta: headerBuffer });
-                    headerBuffer = '';
+              if (!tagParsed) {
+                headerBuffer += rawDelta;
+                const match = headerBuffer.match(/^\s*\[(ATTACK|DEFEND|CONCEDE|PIVOT)\]\s*/i);
+                if (match) {
+                  resolvedStance = match[1].toLowerCase() as typeof resolvedStance;
+                  tagParsed = true;
+                  const remainder = headerBuffer.slice(match[0].length);
+                  headerBuffer = '';
+                  sendEvent({
+                    type: 'debate_turn_end',
+                    turnId,
+                    stance: resolvedStance,
+                    targetId: prevDebater?.id,
+                    status: 'streaming',
+                  });
+                  if (remainder) {
+                    fullTurnText += remainder;
+                    sendEvent({ type: 'debate_turn_delta', turnId, delta: remainder });
                   }
-                  continue;
+                } else if (headerBuffer.length > 24 && !headerBuffer.trimStart().startsWith('[')) {
+                  tagParsed = true;
+                  fullTurnText += headerBuffer;
+                  sendEvent({ type: 'debate_turn_delta', turnId, delta: headerBuffer });
+                  headerBuffer = '';
                 }
-
-                fullTurnText += rawDelta;
-                sendEvent({ type: 'debate_turn_delta', turnId, delta: rawDelta });
+                return;
               }
-            });
+
+              fullTurnText += rawDelta;
+              sendEvent({ type: 'debate_turn_delta', turnId, delta: rawDelta });
+            };
+
+            try {
+              if (apiKeys.length === 0) throw new Error('No Gemini keys');
+              const debateModels = Array.from(
+                new Set([TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']),
+              ).filter((m, _, arr) => !isModelOnCooldown(m) || arr.every((x) => isModelOnCooldown(x)));
+              let turnOk = false;
+              let lastGemErr: unknown = null;
+              for (const gemModel of debateModels) {
+                if (fullTurnText || headerBuffer) break;
+                try {
+                  await runWithNextKey(async (ai) => {
+                    const stream = await ai.models.generateContentStream({
+                      model: gemModel,
+                      contents: turnPrompt,
+                      config: {
+                        systemInstruction: debater.system,
+                        temperature: debater.temperature,
+                        maxOutputTokens: 220,
+                        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                      },
+                    });
+                    for await (const chunk of stream) {
+                      handleTurnDelta(chunk.text ?? '');
+                    }
+                  });
+                  turnOk = true;
+                  break;
+                } catch (err) {
+                  lastGemErr = err;
+                }
+              }
+              if (!turnOk) throw lastGemErr;
+            } catch (gemErr) {
+              if (!nvidiaApiKey || fullTurnText || headerBuffer) throw gemErr;
+              await streamNvidiaSimpleDeltas({
+                apiKey: nvidiaApiKey,
+                system: debater.system,
+                prompt: turnPrompt,
+                temperature: debater.temperature,
+                maxTokens: 220,
+                onDelta: handleTurnDelta,
+              });
+            }
 
             if (headerBuffer) {
               fullTurnText += headerBuffer;
@@ -1551,22 +2164,51 @@ async function startServer() {
 
       const synthesisPrompt = `${historyBlock}Current user question: "${question}"\n\nFull debate transcript:\n${finalTranscript}\n\nSynthesize the final answer that survived the debate. Keep claims that held up under scrutiny, drop shaky/undefended claims, and deliver a clear, direct, practical answer to the user.`;
 
-      await runWithNextKey(async (ai) => {
-        const stream = await ai.models.generateContentStream({
-          model: TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite',
-          contents: synthesisPrompt,
-          config: {
-            temperature: 0.35,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-          },
-        });
-        for await (const chunk of stream) {
-          const delta = chunk.text ?? '';
-          if (delta) {
-            sendEvent({ type: 'delta', delta });
+      let emittedSynthesis = false;
+      try {
+        if (apiKeys.length === 0) throw new Error('No Gemini keys');
+        const synthesisModels = Array.from(
+          new Set([TEMPORARY_MODEL_OVERRIDE ?? 'gemini-3.1-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen']),
+        ).filter((m, _, arr) => !isModelOnCooldown(m) || arr.every((x) => isModelOnCooldown(x)));
+        let synthOk = false;
+        let lastSynthErr: unknown = null;
+        for (const gemModel of synthesisModels) {
+          if (emittedSynthesis) break;
+          try {
+            await runWithNextKey(async (ai) => {
+              const stream = await ai.models.generateContentStream({
+                model: gemModel,
+                contents: synthesisPrompt,
+                config: {
+                  temperature: 0.35,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                },
+              });
+              for await (const chunk of stream) {
+                const delta = chunk.text ?? '';
+                if (delta) {
+                  emittedSynthesis = true;
+                  sendEvent({ type: 'delta', delta });
+                }
+              }
+            });
+            synthOk = true;
+            break;
+          } catch (err) {
+            lastSynthErr = err;
           }
         }
-      });
+        if (!synthOk) throw lastSynthErr;
+      } catch (gemErr) {
+        if (!nvidiaApiKey || emittedSynthesis) throw gemErr;
+        await streamNvidiaSimpleDeltas({
+          apiKey: nvidiaApiKey,
+          prompt: synthesisPrompt,
+          temperature: 0.35,
+          maxTokens: 2048,
+          onDelta: (delta) => sendEvent({ type: 'delta', delta }),
+        });
+      }
 
       sendEvent({
         type: 'debate_status',

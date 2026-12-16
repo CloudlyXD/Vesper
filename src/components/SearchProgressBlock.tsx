@@ -52,8 +52,9 @@ export function SearchProgressBlock({ webSearch }: SearchProgressBlockProps) {
       const pushOffset = Math.min(0, cardRect.bottom - (pillBaseTop + pillHeight + edgeGap));
       pushY.set(Math.round(pushOffset));
 
+      // Keep pill mounted well past header so pushY rides cleanly 1:1 with the card's bottom edge
       const shouldShow =
-        slotRect.top < headerBottom - 40 && cardRect.bottom > pillBaseTop + pillHeight + 24;
+        slotRect.top < headerBottom - 40 && cardRect.bottom > headerBottom - 48;
       setPillVisible((prev) => (prev === shouldShow ? prev : shouldShow));
     };
 
