@@ -5,12 +5,26 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 export type ReasoningMode = 'instant' | 'balanced' | 'deep';
 
+export interface StoredWebSearchSource {
+  title: string;
+  url: string;
+  domain: string;
+  snippet?: string;
+}
+
+export interface StoredWebSearch {
+  queries: string[];
+  sources: StoredWebSearchSource[];
+  status: 'searching' | 'done';
+}
+
 export interface StoredMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   thoughts?: string;
   thinkingMs?: number;
+  webSearch?: StoredWebSearch;
   mode?: ReasoningMode;
   model?: string;
   latencyMs?: number;
@@ -48,6 +62,7 @@ export interface IncognitoLogEntry {
   assistantText: string;
   thoughts?: string;
   thinkingMs?: number;
+  webSearch?: StoredWebSearch;
   model: string;
 }
 
@@ -243,11 +258,20 @@ export async function getUserThreads(uid: string): Promise<StoredThread[]> {
   }
 
   const threadIds = threadRows.map((t) => t.id as string);
-  const { data: msgRows } = await sb
+  let { data: msgRows, error: msgErr } = await sb
     .from('vesper_messages')
-    .select('id, thread_id, role, text, thoughts, thinking_ms, mode, model, latency_ms, created_at')
+    .select('id, thread_id, role, text, thoughts, thinking_ms, web_search, mode, model, latency_ms, created_at')
     .in('thread_id', threadIds)
     .order('created_at', { ascending: true });
+
+  if (msgErr) {
+    const fallbackRes = await sb
+      .from('vesper_messages')
+      .select('id, thread_id, role, text, thoughts, thinking_ms, mode, model, latency_ms, created_at')
+      .in('thread_id', threadIds)
+      .order('created_at', { ascending: true });
+    msgRows = fallbackRes.data as typeof msgRows;
+  }
 
   const msgsByThread = new Map<string, StoredMessage[]>();
   for (const m of msgRows ?? []) {
@@ -259,6 +283,7 @@ export async function getUserThreads(uid: string): Promise<StoredThread[]> {
       text: String(m.text ?? ''),
       thoughts: (m.thoughts as string | null) ?? undefined,
       thinkingMs: typeof m.thinking_ms === 'number' ? m.thinking_ms : undefined,
+      webSearch: (m as { web_search?: StoredWebSearch | null }).web_search ?? undefined,
       mode: (m.mode as ReasoningMode | null) ?? undefined,
       model: (m.model as string | null) ?? undefined,
       latencyMs: typeof m.latency_ms === 'number' ? m.latency_ms : undefined,
@@ -318,6 +343,7 @@ export async function recordChatExchange(params: {
   assistantText: string;
   thoughts?: string;
   thinkingMs?: number;
+  webSearch?: StoredWebSearch;
   model: string;
   latencyMs: number;
 }): Promise<void> {
@@ -359,29 +385,37 @@ export async function recordChatExchange(params: {
         { onConflict: 'id' },
       );
 
-      await sb.from('vesper_messages').insert([
+      const baseAssistantRow = {
+        id: assistantMsgId,
+        thread_id: targetId,
+        uid: params.uid,
+        role: 'assistant',
+        text: params.assistantText,
+        ...(params.thoughts ? { thoughts: params.thoughts } : {}),
+        ...(params.thinkingMs !== undefined ? { thinking_ms: params.thinkingMs } : {}),
+        mode: params.mode,
+        model: params.model,
+        latency_ms: params.latencyMs,
+        created_at: new Date(now + 1).toISOString(),
+      };
+      const userRow = {
+        id: userMsgId,
+        thread_id: targetId,
+        uid: params.uid,
+        role: 'user',
+        text: params.userText,
+        created_at: new Date(now).toISOString(),
+      };
+      const { error: insertErr } = await sb.from('vesper_messages').insert([
+        userRow,
         {
-          id: userMsgId,
-          thread_id: targetId,
-          uid: params.uid,
-          role: 'user',
-          text: params.userText,
-          created_at: new Date(now).toISOString(),
-        },
-        {
-          id: assistantMsgId,
-          thread_id: targetId,
-          uid: params.uid,
-          role: 'assistant',
-          text: params.assistantText,
-          ...(params.thoughts ? { thoughts: params.thoughts } : {}),
-          ...(params.thinkingMs !== undefined ? { thinking_ms: params.thinkingMs } : {}),
-          mode: params.mode,
-          model: params.model,
-          latency_ms: params.latencyMs,
-          created_at: new Date(now + 1).toISOString(),
+          ...baseAssistantRow,
+          ...(params.webSearch ? { web_search: params.webSearch } : {}),
         },
       ]);
+      if (insertErr && params.webSearch) {
+        await sb.from('vesper_messages').insert([userRow, baseAssistantRow]);
+      }
     } else {
       localDb.accounts[params.uid].totalMessages += 1;
       const list = localDb.threadsByUser[params.uid] ?? [];
@@ -393,6 +427,7 @@ export async function recordChatExchange(params: {
         text: params.assistantText,
         ...(params.thoughts ? { thoughts: params.thoughts } : {}),
         ...(params.thinkingMs !== undefined ? { thinkingMs: params.thinkingMs } : {}),
+        ...(params.webSearch ? { webSearch: params.webSearch } : {}),
         mode: params.mode,
         model: params.model,
         latencyMs: params.latencyMs,
@@ -669,11 +704,11 @@ export async function updateUserThreadMeta(
     localDb.threadsByUser[uid] = list.map((t) =>
       t.id === threadId
         ? {
-            ...t,
-            pinned: typeof patch.pinned === 'boolean' ? patch.pinned : t.pinned,
-            title: typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim().slice(0, 160) : t.title,
-            mode: patch.mode ?? t.mode,
-          }
+          ...t,
+          pinned: typeof patch.pinned === 'boolean' ? patch.pinned : t.pinned,
+          title: typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim().slice(0, 160) : t.title,
+          mode: patch.mode ?? t.mode,
+        }
         : t,
     );
     scheduleSaveLocalDb();

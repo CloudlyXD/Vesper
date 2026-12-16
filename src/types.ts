@@ -2,7 +2,7 @@ export type ReasoningMode = 'instant' | 'balanced' | 'deep';
 
 export type TabId = 'chat' | 'roleplay' | 'billing' | 'settings';
 
-export type SettingsPage = 'root' | 'custom-prompt' | 'personalization' | 'general' | 'data';
+export type SettingsPage = 'root' | 'account' | 'personalization' | 'general' | 'data';
 
 export type WrapCategory = 'All' | 'Writing' | 'Engineering' | 'Strategy' | 'Custom';
 
@@ -33,6 +33,7 @@ export interface PersonalizationPrefs {
   customPromptEnabled?: boolean;
   customInstructions?: string;
   aboutUser?: string;
+  rpAgeVerified?: boolean;
   birthday?: string; // "MM-DD"
   birthYear?: number;
   birthdayLockedUntil?: number;
@@ -136,6 +137,19 @@ export interface MessageBranch {
   tail: ChatMessage[];
 }
 
+export interface WebSearchSource {
+  title: string;
+  url: string;
+  domain: string;
+  snippet?: string;
+}
+
+export interface WebSearchInfo {
+  queries: string[];
+  sources: WebSearchSource[];
+  status: 'searching' | 'done';
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -144,6 +158,7 @@ export interface ChatMessage {
   attachment?: MessageAttachment;
   thoughts?: string;
   thinkingMs?: number;
+  webSearch?: WebSearchInfo;
   debate?: DebateState;
   model?: string;
   latencyMs?: number;

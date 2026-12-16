@@ -25,6 +25,7 @@ import type {
   PlanId,
   ReasoningMode,
   UserProfile,
+  WebSearchInfo,
   WrapPersona,
 } from '../types';
 import { DEFAULT_SETTINGS } from '../utils/wraps';
@@ -209,6 +210,9 @@ export function subscribeThreadMessages(
           role: data.role === 'assistant' ? 'assistant' : 'user',
           text: String(data.text ?? ''),
           mode: data.mode as ReasoningMode | undefined,
+          thoughts: data.thoughts ? String(data.thoughts) : undefined,
+          thinkingMs: typeof data.thinkingMs === 'number' ? data.thinkingMs : undefined,
+          webSearch: (data.webSearch as WebSearchInfo | undefined) ?? undefined,
           model: data.model ? String(data.model) : undefined,
           latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
           createdAt: toMillis(data.createdAt),
@@ -331,6 +335,9 @@ export async function fetchThreadMessages(
         role: data.role === 'assistant' ? 'assistant' : 'user',
         text: String(data.text ?? ''),
         mode: data.mode as ReasoningMode | undefined,
+        thoughts: data.thoughts ? String(data.thoughts) : undefined,
+        thinkingMs: typeof data.thinkingMs === 'number' ? data.thinkingMs : undefined,
+        webSearch: (data.webSearch as WebSearchInfo | undefined) ?? undefined,
         model: data.model ? String(data.model) : undefined,
         latencyMs: typeof data.latencyMs === 'number' ? data.latencyMs : undefined,
         createdAt: toMillis(data.createdAt),
@@ -467,6 +474,11 @@ export async function persistCloudExchange(params: {
       role: 'assistant',
       text: assistantMsg.text.slice(0, 40000),
       ...(assistantMsg.mode ? { mode: assistantMsg.mode } : {}),
+      ...(assistantMsg.thoughts ? { thoughts: assistantMsg.thoughts.slice(0, 20000) } : {}),
+      ...(typeof assistantMsg.thinkingMs === 'number'
+        ? { thinkingMs: Math.round(assistantMsg.thinkingMs) }
+        : {}),
+      ...(assistantMsg.webSearch ? { webSearch: assistantMsg.webSearch } : {}),
       ...(assistantMsg.model ? { model: assistantMsg.model.slice(0, 80) } : {}),
       ...(typeof assistantMsg.latencyMs === 'number'
         ? { latencyMs: Math.round(assistantMsg.latencyMs) }

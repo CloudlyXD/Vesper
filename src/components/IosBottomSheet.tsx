@@ -7,7 +7,7 @@ import {
   useTransform,
   type PanInfo,
 } from 'motion/react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, X } from 'lucide-react';
 
 interface IosBottomSheetProps {
   open: boolean;
@@ -15,6 +15,11 @@ interface IosBottomSheetProps {
   onBack?: () => void;
   title: string;
   subtitle?: string;
+  hideHandle?: boolean;
+  showCloseButton?: boolean;
+  fullScreen?: boolean;
+  hideHeaderDivider?: boolean;
+  centerTitle?: boolean;
   children: ReactNode;
 }
 
@@ -24,6 +29,11 @@ export function IosBottomSheet({
   onBack,
   title,
   subtitle,
+  hideHandle = false,
+  showCloseButton = false,
+  fullScreen = false,
+  hideHeaderDivider = false,
+  centerTitle = false,
   children,
 }: IosBottomSheetProps) {
   const dragControls = useDragControls();
@@ -112,7 +122,11 @@ export function IosBottomSheet({
             dragConstraints={{ top: 0, bottom: 0 }}
             dragElastic={{ top: 0.04, bottom: 0.7 }}
             onDragEnd={handleDragEnd}
-            className="relative z-10 w-full md:max-w-lg max-h-[88vh] flex flex-col rounded-t-[28px] md:rounded-[28px] ios-glass-composer border-t md:border shadow-2xl overflow-hidden will-change-transform"
+            className={`relative z-10 w-full flex flex-col ios-glass-composer shadow-2xl overflow-hidden will-change-transform select-none ${
+              fullScreen
+                ? 'h-[94dvh] max-h-[94dvh] rounded-t-[28px] border-t md:h-[88vh] md:max-w-2xl md:rounded-[28px] md:border'
+                : 'md:max-w-lg max-h-[88vh] rounded-t-[28px] md:rounded-[28px] border-t md:border'
+            }`}
           >
             {/* Draggable iOS Grab Handle + Header (phone-only drag) */}
             <div
@@ -123,12 +137,23 @@ export function IosBottomSheet({
               }}
               className="touch-none md:touch-auto select-none cursor-grab active:cursor-grabbing md:cursor-default"
             >
-              <div className="pt-3 pb-1.5 flex justify-center md:hidden" aria-hidden="true">
-                <div className="w-10 h-1.5 rounded-full bg-[#14111E]/22 dark:bg-white/30" />
-              </div>
+              {!hideHandle && (
+                <div className="pt-3 pb-1.5 flex justify-center md:hidden" aria-hidden="true">
+                  <div className="w-10 h-1.5 rounded-full bg-[#14111E]/22 dark:bg-white/30" />
+                </div>
+              )}
 
-              <div className="flex items-center justify-between gap-3 px-5 pt-2 md:pt-5 pb-4 border-b border-black/[0.06] dark:border-white/[0.08]">
-                {onBack && (
+              <div className={`flex items-center justify-between gap-3 px-5 ${hideHandle ? 'pt-4' : 'pt-2'} md:pt-5 ${hideHeaderDivider ? 'pb-2.5' : 'pb-4 border-b border-black/[0.06] dark:border-white/[0.08]'}`}>
+                {showCloseButton ? (
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Close"
+                    className="w-9 h-9 -ml-1.5 flex items-center justify-center rounded-full text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors shrink-0"
+                  >
+                    <X className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                ) : onBack ? (
                   <button
                     type="button"
                     onClick={onBack}
@@ -137,8 +162,8 @@ export function IosBottomSheet({
                   >
                     <ArrowLeft className="w-4.5 h-4.5" aria-hidden="true" />
                   </button>
-                )}
-                <div className={`min-w-0 ${onBack ? 'flex-1 text-center' : ''}`}>
+                ) : null}
+                <div className={`min-w-0 ${onBack || showCloseButton || centerTitle ? 'flex-1 text-center' : ''}`}>
                   <h2 className="text-base sm:text-lg font-semibold text-[#14111E] dark:text-[#F4F2FA] tracking-tight">
                     {title}
                   </h2>
@@ -148,22 +173,22 @@ export function IosBottomSheet({
                     </p>
                   )}
                 </div>
-                {onBack && <span className="w-9 shrink-0" aria-hidden="true" />}
+                {(onBack || showCloseButton) && <span className="w-9 shrink-0" aria-hidden="true" />}
               </div>
             </div>
 
-            <motion.div
-              animate={{ height: contentHeight }}
-              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-              className="overflow-y-auto vesper-scroll max-h-[calc(88vh-84px)]"
+            <div
+              className={`overflow-y-auto vesper-scroll ${
+                fullScreen ? 'flex-1' : 'max-h-[calc(88vh-84px)]'
+              }`}
             >
               <div
                 ref={contentMeasureRef}
-                className="px-5 pt-5 pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] md:pb-6"
+                className={`px-5 ${hideHeaderDivider ? 'pt-2' : 'pt-5'} pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] md:pb-6`}
               >
                 {children}
               </div>
-            </motion.div>
+            </div>
           </motion.div>
         </div>
       )}

@@ -25,6 +25,7 @@ import type {
   SettingsPage,
   TabId,
   VesperNotification,
+  WebSearchInfo,
   WrapPersona,
 } from './types';
 import {
@@ -462,10 +463,27 @@ export default function App() {
                 messagesLoaded: true,
               }));
               setThreads((prev) => {
+                const prevById = new Map(prev.map((pt) => [pt.id, pt]));
                 const byId = new Map<string, ChatThread>();
                 for (const st of serverThreads) {
                   syncedThreadIdsRef.current.add(st.id);
-                  byId.set(st.id, st);
+                  const localMatch = prevById.get(st.id);
+                  if (localMatch && localMatch.messages.length > 0) {
+                    const localMsgsById = new Map(localMatch.messages.map((m) => [m.id, m]));
+                    const mergedMessages = st.messages.map((sm) => {
+                      const lm = localMsgsById.get(sm.id);
+                      if (!lm) return sm;
+                      return {
+                        ...sm,
+                        ...(sm.webSearch ? {} : lm.webSearch ? { webSearch: lm.webSearch } : {}),
+                        ...(sm.thoughts ? {} : lm.thoughts ? { thoughts: lm.thoughts } : {}),
+                        ...(sm.thinkingMs !== undefined ? {} : lm.thinkingMs !== undefined ? { thinkingMs: lm.thinkingMs } : {}),
+                      };
+                    });
+                    byId.set(st.id, { ...st, messages: mergedMessages });
+                  } else {
+                    byId.set(st.id, st);
+                  }
                 }
                 for (const pt of prev) {
                   if ((pt.messages.length > 0 || pt.id === activeThreadIdRef.current) && !byId.has(pt.id)) {
@@ -503,6 +521,26 @@ export default function App() {
                   setNotifications(data.personalization.notifications);
                   saveNotificationsForAccount(data.personalization.notifications, user.uid);
                 }
+                if (data.personalization.rpAgeVerified) {
+                  setRpAgeVerified(true);
+                  try {
+                    window.localStorage.setItem(getRpAgeGateKey(user.uid), '1');
+                  } catch {
+                    // Ignore storage errors
+                  }
+                }
+              } else if (user.displayName?.trim()) {
+                const defaultNickname = user.displayName.trim().slice(0, 20);
+                setPersonalization((prev) => {
+                  if (prev.nickname.trim()) return prev;
+                  const next = { ...prev, nickname: defaultNickname };
+                  try {
+                    window.localStorage.setItem(getPersonalizationKey(user.uid), JSON.stringify(next));
+                  } catch {
+                    // Ignore storage errors
+                  }
+                  return next;
+                });
               }
             })
             .catch(() => {
@@ -920,6 +958,7 @@ export default function App() {
     targetWrap: WrapPersona,
     assistantPlaceholder: ChatMessage,
     userMsgForCloud?: ChatMessage,
+    webSearch?: boolean,
   ) => {
     const assistantMsgId = assistantPlaceholder.id;
     const token = user ? await getIdToken() : null;
@@ -970,6 +1009,7 @@ export default function App() {
           })(),
           mode: threadWithUser.mode,
           stream: settings.streamResponses,
+          webSearch: Boolean(webSearch),
           threadId: threadWithUser.id,
           threadTitle: threadWithUser.title,
           wrapId: threadWithUser.wrapId,
@@ -1052,6 +1092,7 @@ export default function App() {
       let buffer = '';
       let accumulated = '';
       let accumulatedThoughts = '';
+      let currentWebSearch: WebSearchInfo | undefined;
       let doneMeta: { model?: string; latencyMs?: number } | null = null;
       let deltaRafId = 0;
 
@@ -1059,6 +1100,7 @@ export default function App() {
         deltaRafId = 0;
         const snapshot = accumulated;
         const thoughtSnapshot = accumulatedThoughts;
+        const searchSnapshot = currentWebSearch;
         setThreads((prev) =>
           prev.map((t) =>
             t.id === threadWithUser.id
@@ -1066,7 +1108,12 @@ export default function App() {
                 ...t,
                 messages: t.messages.map((m) =>
                   m.id === assistantMsgId
-                    ? { ...m, text: snapshot, ...(thoughtSnapshot ? { thoughts: thoughtSnapshot } : {}) }
+                    ? {
+                      ...m,
+                      text: snapshot,
+                      ...(thoughtSnapshot ? { thoughts: thoughtSnapshot } : {}),
+                      ...(searchSnapshot ? { webSearch: searchSnapshot } : {}),
+                    }
                     : m,
                 ),
               }
@@ -1092,8 +1139,10 @@ export default function App() {
 
             try {
               const event = JSON.parse(jsonStr) as {
-                type: 'delta' | 'thought' | 'done' | 'error';
+                type: 'delta' | 'thought' | 'search_start' | 'search_results' | 'done' | 'error';
                 text?: string;
+                query?: string;
+                sources?: NonNullable<ChatMessage['webSearch']>['sources'];
                 model?: string;
                 latencyMs?: number;
                 thinkingMs?: number;
@@ -1101,7 +1150,33 @@ export default function App() {
                 guestQuota?: GuestQuotaStatus;
               };
 
-              if (event.type === 'thought' && event.text) {
+              if (event.type === 'search_start' && event.query) {
+                const prevQueries: string[] = currentWebSearch?.queries ?? [];
+                currentWebSearch = {
+                  queries: prevQueries.includes(event.query) ? prevQueries : [...prevQueries, event.query],
+                  sources: currentWebSearch?.sources ?? [],
+                  status: 'searching',
+                };
+                if (!deltaRafId) {
+                  deltaRafId = requestAnimationFrame(flushDelta);
+                }
+              } else if (event.type === 'search_results') {
+                const incoming = Array.isArray(event.sources) ? event.sources : [];
+                const existing: WebSearchInfo['sources'] = currentWebSearch?.sources ?? [];
+                const seenUrls = new Set(existing.map((s) => s.url));
+                const mergedSources: WebSearchInfo['sources'] = [
+                  ...existing,
+                  ...incoming.filter((s) => !seenUrls.has(s.url)),
+                ];
+                currentWebSearch = {
+                  queries: currentWebSearch?.queries ?? (event.query ? [event.query] : []),
+                  sources: mergedSources,
+                  status: 'done',
+                };
+                if (!deltaRafId) {
+                  deltaRafId = requestAnimationFrame(flushDelta);
+                }
+              } else if (event.type === 'thought' && event.text) {
                 accumulatedThoughts += event.text;
                 if (!deltaRafId) {
                   deltaRafId = requestAnimationFrame(flushDelta);
@@ -1122,6 +1197,9 @@ export default function App() {
                 }
                 const finalSnapshot = accumulated;
                 const finalThoughts = accumulatedThoughts;
+                const finalSearch = currentWebSearch
+                  ? { ...currentWebSearch, status: 'done' as const }
+                  : undefined;
                 setThreads((prev) =>
                   prev.map((t) =>
                     t.id === threadWithUser.id
@@ -1133,6 +1211,7 @@ export default function App() {
                               ...m,
                               text: finalSnapshot,
                               ...(finalThoughts ? { thoughts: finalThoughts } : {}),
+                              ...(finalSearch ? { webSearch: finalSearch } : {}),
                               ...(event.thinkingMs !== undefined ? { thinkingMs: event.thinkingMs } : {}),
                               model: event.model,
                               latencyMs: event.latencyMs,
@@ -1456,7 +1535,12 @@ export default function App() {
     }
   };
 
-  const handleSendMessage = (text: string, attachment?: MessageAttachment, debate?: boolean) => {
+  const handleSendMessage = (
+    text: string,
+    attachment?: MessageAttachment,
+    debate?: boolean,
+    webSearch?: boolean,
+  ) => {
     if (!visibleThread || !activeWrap) return;
     if (debate && !isRoleplayThread(visibleThread)) {
       userInteractedThreadRef.current = true;
@@ -2068,7 +2152,7 @@ export default function App() {
         />
 
         {/* Floating Glass Header on mobile, full-width frosted Glass Header on PC */}
-        <header className="absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b shadow-[0_8px_32px_rgba(36,18,82,0.09)] dark:shadow-[0_10px_36px_rgba(0,0,0,0.45)] z-30">
+        <header className="absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b ![box-shadow:0_8px_32px_rgba(36,18,82,0.09)] dark:![box-shadow:none] z-30">
           {/* Zone 1: Brand Title + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0">
             {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
@@ -2132,6 +2216,7 @@ export default function App() {
                 transition={VESPER_BOUNCE_SPRING}
                 onClick={() => {
                   if (activeTab === 'billing') {
+                    setSettingsPage('root');
                     setActiveTab('settings');
                   } else {
                     setSettingsPage('root');
@@ -2490,6 +2575,7 @@ export default function App() {
                         // Ignore storage errors
                       }
                       setRpAgeVerified(true);
+                      handleUpdatePersonalization({ rpAgeVerified: true });
                       setMobileDrawerOpen(false);
                     }}
                     className={`px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold transition-colors ${rpAgeChecked

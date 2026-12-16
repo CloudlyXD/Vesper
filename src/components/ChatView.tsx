@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   VESPER_BOUNCE_SPRING,
@@ -22,6 +23,8 @@ import {
   Compass,
   Copy,
   FileText,
+  Globe,
+  Swords,
   Flame,
   FolderOpen,
   Image as ImageIcon,
@@ -33,6 +36,9 @@ import {
   RefreshCw,
   SlidersHorizontal,
   Square,
+  ThumbsDown,
+  ThumbsUp,
+  Type,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -55,6 +61,7 @@ import { MarkdownRenderer } from './MarkdownRenderer';
 import { VesperMark, WrapIcon } from './WrapIcon';
 import { IosBottomSheet } from './IosBottomSheet';
 import { ThinkingBlock } from './ThinkingBlock';
+import { SearchProgressBlock } from './SearchProgressBlock';
 import { DebateBlock } from './DebateBlock';
 import { VoiceDictationBar } from './VoiceDictationBar';
 
@@ -79,7 +86,12 @@ interface ChatViewProps {
   onRequireSignIn: (reason?: string) => void;
   onOpenBilling: () => void;
   onOpenRoleplay: () => void;
-  onSendMessage: (text: string, attachment?: MessageAttachment, debate?: boolean) => void;
+  onSendMessage: (
+    text: string,
+    attachment?: MessageAttachment,
+    debate?: boolean,
+    webSearch?: boolean,
+  ) => void;
   onRedoDebate?: (messageId: string) => void;
   onStopStreaming: () => void;
   onRegenerateLast: () => void;
@@ -197,6 +209,8 @@ function StreamingMarkdown({
   return <MarkdownRenderer content={displayed} />;
 }
 
+const EXPERIMENTAL_PILL_AURORA_BG = true;
+
 export function ChatView({
   thread,
   activeWrap,
@@ -233,6 +247,8 @@ export function ChatView({
   const [showPrismIntro, setShowPrismIntro] = useState(() => !hasPlayedPrismIntro);
   const [heroFontId, setHeroFontId] = useState<(typeof HERO_FONT_OPTIONS)[number]['id']>('instrument');
   const [debateEnabled, setDebateEnabled] = useState(false);
+  const [webSearchEnabled, setWebSearchEnabled] = useState(false);
+  const [composerFocused, setComposerFocused] = useState(false);
   const [editingMsg, setEditingMsg] = useState<{ id: string; originalText: string } | null>(null);
   const savedDraftBeforeEditRef = useRef('');
 
@@ -273,10 +289,42 @@ export function ChatView({
   }, [showPrismIntro]);
   const [heroPreviewIdx, setHeroPreviewIdx] = useState<number | null>(null);
   const [modelSheetPage, setModelSheetPage] = useState<'main' | 'depth'>('main');
+  const [effortLevel, setEffortLevel] = useState<'low' | 'medium' | 'high' | 'extra' | 'max'>(() =>
+    thread.mode === 'instant' ? 'low' : thread.mode === 'deep' ? 'high' : 'medium',
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const isMobileKeyboardFocused =
+    composerFocused && typeof window !== 'undefined' && window.innerWidth < 768 && keyboardOpen;
+  const showModePill = !activeStory && (isMobileKeyboardFocused || draft.trim().length > 0);
+
+  useEffect(() => {
+    if (!showModePill && (webSearchEnabled || debateEnabled)) {
+      setWebSearchEnabled(false);
+      setDebateEnabled(false);
+    }
+  }, [showModePill, webSearchEnabled, debateEnabled]);
+  const [feedbackByMsgId, setFeedbackByMsgId] = useState<Record<string, 'like' | 'dislike'>>({});
+  const [feedbackSheet, setFeedbackSheet] = useState<{
+    messageId: string;
+    rating: 'like' | 'dislike';
+  } | null>(null);
+  const [feedbackIssue, setFeedbackIssue] = useState<string>('Other');
+  const [feedbackDetails, setFeedbackDetails] = useState('');
+  const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
+  const [userMsgMenu, setUserMsgMenu] = useState<{
+    id: string;
+    text: string;
+    createdAt: number;
+    anchorTop: number;
+    anchorBottom: number;
+    anchorRight: number;
+  } | null>(null);
+  const [selectTextContent, setSelectTextContent] = useState<string | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const feedEndRef = useRef<HTMLDivElement | null>(null);
@@ -393,6 +441,10 @@ export function ChatView({
       if (window.innerWidth < 768) {
         const isOpen = maxViewportHeightRef.current - vv.height > 110;
         setKeyboardOpen(isOpen);
+        if (!isOpen && document.activeElement === textareaRef.current) {
+          textareaRef.current?.blur();
+          setComposerFocused(false);
+        }
       }
       if (prevMsgCountRef.current === 0 || !shouldAutoScrollRef.current) return;
       requestAnimationFrame(() => scrollToBottom('auto'));
@@ -450,7 +502,12 @@ export function ChatView({
       setEnhanceError(null);
       return;
     }
-    onSendMessage(trimmed || 'Analyze the attached image.', attachment, debateEnabled);
+    onSendMessage(
+      trimmed || 'Analyze the attached image.',
+      attachment,
+      debateEnabled,
+      webSearchEnabled,
+    );
     setDraft('');
     setAttachment(undefined);
     setEnhanceError(null);
@@ -601,6 +658,50 @@ export function ChatView({
       setEnhanceError('Network error while enhancing prompt.');
     } finally {
       setEnhancing(false);
+    }
+  };
+
+  const DISLIKE_ISSUE_OPTIONS = [
+    'Other',
+    'UI bug',
+    'Harmful content',
+    'Overactive refusal',
+    "Didn't follow my request",
+    'Not factually correct',
+    'Incomplete response',
+    'Issue with memory',
+  ] as const;
+
+  const openFeedbackSheet = (messageId: string, rating: 'like' | 'dislike') => {
+    setFeedbackIssue('Other');
+    setFeedbackDetails('');
+    setFeedbackSheet({ messageId, rating });
+  };
+
+  const handleSubmitFeedback = async () => {
+    if (!feedbackSheet || feedbackSubmitting) return;
+    const { messageId, rating } = feedbackSheet;
+    setFeedbackSubmitting(true);
+    setFeedbackByMsgId((prev) => ({ ...prev, [messageId]: rating }));
+    try {
+      await fetch('/api/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({
+          threadId: thread.id,
+          messageId,
+          rating,
+          issueType: rating === 'dislike' ? feedbackIssue : undefined,
+          details: feedbackDetails.trim() || undefined,
+        }),
+      });
+    } catch {
+      // Non-blocking feedback log
+    } finally {
+      setFeedbackSubmitting(false);
+      setFeedbackSheet(null);
+      setFeedbackDetails('');
     }
   };
 
@@ -950,10 +1051,57 @@ export function ChatView({
                         )}
 
                         <div
-                          className={`px-4 py-3 rounded-[22px] rounded-br-md ios-plum-button text-white text-[15px] leading-relaxed transition-shadow ${isBeingEdited ? 'ring-2 ring-[#8B5CF6]/70 ring-offset-2 ring-offset-[#F4F2FA] dark:ring-offset-[#08070D]' : ''
+                          onTouchStart={(e) => {
+                            if (!isMobileTouchDevice()) return;
+                            const touch = e.touches[0];
+                            if (!touch) return;
+                            const targetEl = e.currentTarget;
+                            longPressStartRef.current = { x: touch.clientX, y: touch.clientY };
+                            if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
+                            longPressTimerRef.current = window.setTimeout(() => {
+                              longPressTimerRef.current = null;
+                              const rect = targetEl.getBoundingClientRect();
+                              setUserMsgMenu({
+                                id: msg.id,
+                                text: msg.text,
+                                createdAt: msg.createdAt,
+                                anchorTop: rect.top,
+                                anchorBottom: rect.bottom,
+                                anchorRight: rect.right,
+                              });
+                            }, 420);
+                          }}
+                          onTouchMove={(e) => {
+                            if (!longPressTimerRef.current || !longPressStartRef.current) return;
+                            const touch = e.touches[0];
+                            if (!touch) return;
+                            if (
+                              Math.abs(touch.clientX - longPressStartRef.current.x) > 10 ||
+                              Math.abs(touch.clientY - longPressStartRef.current.y) > 10
+                            ) {
+                              window.clearTimeout(longPressTimerRef.current);
+                              longPressTimerRef.current = null;
+                            }
+                          }}
+                          onTouchEnd={() => {
+                            if (longPressTimerRef.current) {
+                              window.clearTimeout(longPressTimerRef.current);
+                              longPressTimerRef.current = null;
+                            }
+                          }}
+                          onTouchCancel={() => {
+                            if (longPressTimerRef.current) {
+                              window.clearTimeout(longPressTimerRef.current);
+                              longPressTimerRef.current = null;
+                            }
+                          }}
+                          onContextMenu={(e) => {
+                            if (isMobileTouchDevice()) e.preventDefault();
+                          }}
+                          className={`select-none md:select-text [-webkit-touch-callout:none] px-4 py-3 rounded-[22px] rounded-br-md ios-plum-button text-white text-[15px] leading-relaxed transition-shadow ${isBeingEdited ? 'ring-2 ring-[#8B5CF6]/70 ring-offset-2 ring-offset-[#F4F2FA] dark:ring-offset-[#08070D]' : ''
                             }`}
                         >
-                          <p className="whitespace-pre-wrap">{msg.text}</p>
+                          <p data-msg-text className="whitespace-pre-wrap select-none md:select-text [-webkit-touch-callout:none]">{msg.text}</p>
                         </div>
 
                         {(onEditMessage || branchCount > 1) && (
@@ -991,7 +1139,7 @@ export function ChatView({
                                 onClick={() => startEditingMessage(msg.id, msg.text)}
                                 aria-label="Edit prompt"
                                 title="Edit prompt"
-                                className="p-1.5 rounded-lg opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 transition-all"
+                                className="hidden md:inline-flex p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 transition-all"
                               >
                                 <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
@@ -1009,7 +1157,7 @@ export function ChatView({
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ duration: 0.26, ease: VESPER_EASE }}
-                    className="space-y-2.5"
+                    className="space-y-1.5"
                   >
                     <div className="flex items-center gap-2 text-xs text-[#645E78] dark:text-[#9E97B5] tabular-nums">
                       <span className="font-semibold text-[#14111E] dark:text-[#F4F2FA]">
@@ -1058,6 +1206,7 @@ export function ChatView({
                             }}
                           />
                         )}
+                        {msg.webSearch && <SearchProgressBlock webSearch={msg.webSearch} />}
                         {(msg.mode ?? thread.mode) !== 'instant' &&
                           !msg.debate &&
                           (Boolean(msg.thoughts) || (isLastAssistant && isStreaming && !msg.text)) && (
@@ -1098,12 +1247,13 @@ export function ChatView({
                       >
                         <motion.button
                           type="button"
-                          whileHover={{ scale: 1.04 }}
-                          whileTap={{ scale: 0.92 }}
+                          whileHover={{ scale: 1.08 }}
+                          whileTap={{ scale: 0.85 }}
                           transition={VESPER_BOUNCE_SPRING}
                           onClick={() => handleCopyMessage(msg.id, msg.text)}
                           aria-label={copiedId === msg.id ? 'Response copied' : 'Copy response'}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white transition-colors"
+                          title={copiedId === msg.id ? 'Copied' : 'Copy'}
+                          className="inline-flex items-center justify-center w-8 h-8 rounded-xl text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white transition-colors"
                         >
                           {copiedId === msg.id ? (
                             <motion.span
@@ -1111,33 +1261,66 @@ export function ChatView({
                               initial={{ scale: 0.75, opacity: 0 }}
                               animate={{ scale: 1, opacity: 1 }}
                               transition={VESPER_BOUNCE_SPRING}
-                              className="inline-flex items-center gap-1.5"
+                              className="inline-flex items-center justify-center"
                             >
                               <Check
                                 className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]"
                                 aria-hidden="true"
                               />
-                              <span>Copied</span>
                             </motion.span>
                           ) : (
-                            <>
-                              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Copy</span>
-                            </>
+                            <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                           )}
+                        </motion.button>
+
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.08 }}
+                          whileTap={{ scale: 0.85 }}
+                          transition={VESPER_BOUNCE_SPRING}
+                          onClick={() => openFeedbackSheet(msg.id, 'like')}
+                          aria-label="Like response"
+                          className={`inline-flex items-center justify-center w-8 h-8 rounded-xl transition-colors ${feedbackByMsgId[msg.id] === 'like'
+                            ? 'text-[#6D28D9] dark:text-[#A78BFA] bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/15'
+                            : 'text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white'
+                            }`}
+                        >
+                          <ThumbsUp
+                            className={`w-3.5 h-3.5 ${feedbackByMsgId[msg.id] === 'like' ? 'fill-current' : ''}`}
+                            aria-hidden="true"
+                          />
+                        </motion.button>
+
+                        <motion.button
+                          type="button"
+                          whileHover={{ scale: 1.08 }}
+                          whileTap={{ scale: 0.85 }}
+                          transition={VESPER_BOUNCE_SPRING}
+                          onClick={() => openFeedbackSheet(msg.id, 'dislike')}
+                          aria-label="Dislike response"
+                          className={`inline-flex items-center justify-center w-8 h-8 rounded-xl transition-colors ${feedbackByMsgId[msg.id] === 'dislike'
+                            ? 'text-rose-600 dark:text-rose-400 bg-rose-500/10'
+                            : 'text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white'
+                            }`}
+                        >
+                          <ThumbsDown
+                            className={`w-3.5 h-3.5 ${feedbackByMsgId[msg.id] === 'dislike' ? 'fill-current' : ''}`}
+                            aria-hidden="true"
+                          />
                         </motion.button>
 
                         {isLastAssistant && !isStreaming && (
                           <motion.button
                             type="button"
-                            whileHover={{ scale: 1.04 }}
-                            whileTap={{ scale: 0.92 }}
+                            whileHover={{ scale: 1.08 }}
+                            whileTap={{ scale: 0.85 }}
                             transition={VESPER_BOUNCE_SPRING}
                             onClick={onRegenerateLast}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[36px] rounded-xl text-xs font-medium text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white transition-colors"
+                            aria-label="Regenerate response"
+                            title="Regenerate"
+                            className="inline-flex items-center justify-center w-8 h-8 rounded-xl text-[#645E78] dark:text-[#9E97B5] hover:bg-[#EFEBF9] dark:hover:bg-[#1E1A2E] hover:text-[#14111E] dark:hover:text-white transition-colors"
                           >
                             <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Regenerate</span>
                           </motion.button>
                         )}
                       </motion.div>
@@ -1187,7 +1370,7 @@ export function ChatView({
                   scrollToBottom('smooth');
                 }}
                 aria-label="Scroll to latest message"
-                className="pointer-events-auto absolute left-1/2 -translate-x-1/2 -top-12 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA] z-20"
+                className="pointer-events-auto absolute left-1/2 -translate-x-1/2 -top-12 w-9 h-9 rounded-full ios-glass border border-black/[0.07] dark:border-white/[0.14] ![box-shadow:0_6px_18px_rgba(24,12,60,0.08)] dark:![box-shadow:0_8px_22px_rgba(0,0,0,0.38)] flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA] z-20"
               >
                 <ArrowDown className="w-4 h-4" aria-hidden="true" />
               </motion.button>
@@ -1281,6 +1464,79 @@ export function ChatView({
                 </button>
               </motion.div>
             )}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {showModePill && !editingMsg && !voiceActive && (
+                <motion.div
+                  key="floating-mode-pill"
+                  initial={{ opacity: 0, y: 6, scale: 0.96 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                  transition={{ duration: 0.18, ease: VESPER_EASE }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onTouchStart={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  className="pointer-events-auto absolute inset-x-0 mx-auto w-fit bottom-[calc(100%+4px)] md:bottom-[calc(100%+8px)] z-20 overflow-hidden inline-flex items-center rounded-full ios-glass-composer ![box-shadow:0_6px_18px_rgba(24,12,60,0.08)] dark:![box-shadow:0_8px_22px_rgba(0,0,0,0.38)] p-0.5"
+                >
+                  {EXPERIMENTAL_PILL_AURORA_BG && (
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 220 44"
+                      preserveAspectRatio="none"
+                      className="pointer-events-none absolute inset-0 w-full h-full z-20"
+                    >
+                      <circle cx="18" cy="12" r="1.1" fill="#A78BFA" className="vesper-star" style={{ animationDelay: '0s' }} />
+                      <circle cx="46" cy="30" r="0.9" fill="#DDD6FE" className="vesper-star" style={{ animationDelay: '0.5s' }} />
+                      <circle cx="78" cy="10" r="1.2" fill="#7DD3FC" className="vesper-star" style={{ animationDelay: '1.1s' }} />
+                      <circle cx="110" cy="32" r="1" fill="#C4B5FD" className="vesper-star" style={{ animationDelay: '1.6s' }} />
+                      <circle cx="144" cy="11" r="1.15" fill="#93C5FD" className="vesper-star" style={{ animationDelay: '0.8s' }} />
+                      <circle cx="176" cy="28" r="0.95" fill="#DDD6FE" className="vesper-star" style={{ animationDelay: '2.1s' }} />
+                      <circle cx="202" cy="14" r="1.1" fill="#A78BFA" className="vesper-star" style={{ animationDelay: '1.4s' }} />
+                    </svg>
+                  )}
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      if (keyboardOpen) e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setWebSearchEnabled((prev) => !prev);
+                    }}
+                    aria-pressed={webSearchEnabled}
+                    className={`relative z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors ${webSearchEnabled
+                      ? 'bg-[#6D28D9] text-white shadow-sm'
+                      : 'text-[#4A4361] dark:text-[#C5BEDB] hover:text-[#14111E] dark:hover:text-[#F4F2FA]'
+                      }`}
+                  >
+                    <Globe className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                    <span>Web</span>
+                  </button>
+                  <span className="relative z-10 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.12] mx-0.5" aria-hidden="true" />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      if (keyboardOpen) e.preventDefault();
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDebateEnabled((prev) => !prev);
+                    }}
+                    aria-pressed={debateEnabled}
+                    className={`relative z-10 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium transition-colors ${debateEnabled
+                      ? 'bg-[#6D28D9] text-white shadow-sm'
+                      : 'text-[#4A4361] dark:text-[#C5BEDB] hover:text-[#14111E] dark:hover:text-[#F4F2FA]'
+                      }`}
+                  >
+                    <Swords className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+                    <span>Debate</span>
+                  </button>
+                </motion.div>
+              )}
           </AnimatePresence>
 
           <motion.div
@@ -1441,9 +1697,11 @@ export function ChatView({
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
                       onFocus={() => {
+                        setComposerFocused(true);
                         if (window.innerWidth < 768) setKeyboardOpen(true);
                       }}
                       onBlur={() => {
+                        setComposerFocused(false);
                         const vv = window.visualViewport;
                         const stillOpen =
                           vv && window.innerWidth < 768
@@ -1479,7 +1737,7 @@ export function ChatView({
                             setModelSheetPage('depth');
                             setWrapSheetOpen(true);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border text-[#5B21B6] dark:text-[#DDD6FE] whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border border-black/[0.07] dark:border-white/[0.14] ![box-shadow:0_2px_10px_rgba(24,12,60,0.05)] dark:![box-shadow:0_4px_14px_rgba(0,0,0,0.32)] text-[#5B21B6] dark:text-[#DDD6FE] whitespace-nowrap shrink-0"
                         >
                           <Clapperboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span className="max-w-[96px] truncate">{activeStory.characterName}</span>
@@ -1497,7 +1755,7 @@ export function ChatView({
                             setModelSheetPage('main');
                             setWrapSheetOpen(true);
                           }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border text-[#5B21B6] dark:text-[#DDD6FE] whitespace-nowrap shrink-0"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl text-xs font-medium ios-glass border border-black/[0.07] dark:border-white/[0.14] ![box-shadow:0_2px_10px_rgba(24,12,60,0.05)] dark:![box-shadow:0_4px_14px_rgba(0,0,0,0.32)] text-[#5B21B6] dark:text-[#DDD6FE] whitespace-nowrap shrink-0"
                         >
                           <WrapIcon name="sparkles" variant="whiteBg" className="w-3.5 h-3.5 shrink-0" />
                           <span>Veloris</span>
@@ -1599,7 +1857,7 @@ export function ChatView({
         </div>
       </div>
 
-      {/* Unified Bottom Sheet: AI Model Picker + Response Depth */}
+      {/* Unified Bottom Sheet: Model Picker + Effort */}
       <IosBottomSheet
         open={wrapSheetOpen}
         onClose={() => {
@@ -1607,204 +1865,153 @@ export function ChatView({
           setModelSheetPage('main');
         }}
         onBack={modelSheetPage === 'depth' ? () => setModelSheetPage('main') : undefined}
-        title={modelSheetPage === 'depth' ? 'Response Depth' : 'Choose AI Model'}
-        subtitle={
-          modelSheetPage === 'depth'
-            ? undefined
-            : 'Select the intelligence powering your conversation'
-        }
+        title={modelSheetPage === 'depth' ? 'Effort' : 'Model'}
+        centerTitle
+        hideHeaderDivider
       >
         <AnimatePresence mode="wait" initial={false}>
           {modelSheetPage === 'main' ? (
             <motion.div
               key="sheet-models"
-              initial={{ opacity: 0, x: -10 }}
+              initial={{ opacity: 0, x: -8 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -10 }}
-              transition={{ duration: 0.18, ease: VESPER_EASE }}
-              className="space-y-2.5"
+              exit={{ opacity: 0, x: -8 }}
+              transition={{ duration: 0.1, ease: VESPER_EASE }}
+              className="space-y-2"
             >
-              {!activeStory && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDebateEnabled((prev) => !prev);
-                    setWrapSheetOpen(false);
-                  }}
-                  className={`w-full flex items-center justify-between gap-3 p-3.5 rounded-2xl border transition-colors text-left ${debateEnabled
-                      ? 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50'
-                      : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] hover:bg-black/[0.03] dark:hover:bg-white/[0.06]'
-                    }`}
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                      Debate Mode
-                    </p>
-                    <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                      4 models argue &amp; stress-test your question live
-                    </p>
-                  </div>
-                  <span
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold ${debateEnabled
-                        ? 'ios-plum-button text-white'
-                        : 'bg-black/[0.06] dark:bg-white/[0.08] text-[#645E78] dark:text-[#9E97B5]'
-                      }`}
-                  >
-                    {debateEnabled ? 'On' : 'Off'}
-                  </span>
-                </button>
-              )}
-
-              {AI_MODELS.map((model) => {
-                const isComingSoon = Boolean(model.comingSoon);
-                const selected = !isComingSoon;
-                return (
-                  <div
-                    key={model.id}
-                    onClick={() => {
-                      if (!isComingSoon) setWrapSheetOpen(false);
-                    }}
-                    role={isComingSoon ? undefined : 'button'}
-                    tabIndex={isComingSoon ? -1 : 0}
-                    className={`relative flex items-center gap-3.5 p-4 rounded-2xl border overflow-hidden transition-colors ${selected
-                      ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/40 dark:border-[#8B5CF6]/50 cursor-pointer'
-                      : 'bg-white/50 dark:bg-white/[0.03] border-white/70 dark:border-white/[0.07] select-none'
-                      }`}
-                  >
+              {/* Grouped Model List (background break between rows, no divider line) */}
+              <div className="rounded-2xl overflow-hidden space-y-[2px]">
+                {AI_MODELS.map((model) => {
+                  const isComingSoon = Boolean(model.comingSoon);
+                  const selected = !isComingSoon;
+                  return (
                     <div
-                      className={`flex items-center gap-3.5 flex-1 min-w-0 ${isComingSoon ? 'blur-[2.5px] opacity-55 pointer-events-none' : ''
+                      key={model.id}
+                      onClick={() => {
+                        if (!isComingSoon) setWrapSheetOpen(false);
+                      }}
+                      role={isComingSoon ? undefined : 'button'}
+                      tabIndex={isComingSoon ? -1 : 0}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white/85 dark:bg-[#1E1930]/85 transition-colors ${selected
+                        ? 'cursor-pointer hover:bg-white dark:hover:bg-[#26203D]'
+                        : 'opacity-80 select-none'
                         }`}
                     >
-                      <span
-                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${selected
-                          ? 'ios-plum-button text-white'
-                          : 'bg-[#6D28D9]/12 dark:bg-[#8B5CF6]/20 text-[#6D28D9] dark:text-[#C4B5FD]'
-                          }`}
-                      >
-                        {isComingSoon ? (
-                          model.id === 'model-horizon' ? (
-                            <Compass className="w-4 h-4" aria-hidden="true" />
-                          ) : model.id === 'model-spark' ? (
-                            <Flame className="w-4 h-4" aria-hidden="true" />
-                          ) : (
-                            <AudioLines className="w-4 h-4" aria-hidden="true" />
-                          )
-                        ) : (
-                          <WrapIcon name="sparkles" active={selected} variant="whiteBg" className="w-4 h-4" />
-                        )}
-                      </span>
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                            {model.name}
-                          </span>
-                        </div>
-                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5] line-clamp-2 mt-0.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                          {model.name}
+                        </p>
+                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
                           {model.tagline}
                         </p>
                       </div>
+
+                      {selected ? (
+                        <Check
+                          className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span className="text-[11px] font-medium text-[#645E78] dark:text-[#9E97B5] shrink-0">
+                          Coming soon
+                        </span>
+                      )}
                     </div>
+                  );
+                })}
+              </div>
 
-                    {selected ? (
-                      <Check
-                        className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <span className="relative z-10 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/85 dark:bg-[#221C38]/90 text-[#5B21B6] dark:text-[#DDD6FE] border border-[#6D28D9]/15 dark:border-white/15 shadow-sm shrink-0">
-                        <Lock className="w-3 h-3" aria-hidden="true" />
-                        <span>Coming Soon</span>
-                      </span>
-                    )}
-                  </div>
-                );
-              })}
-
-              {/* Combined Response Depth Selector Row */}
-              <button
-                type="button"
-                onClick={() => setModelSheetPage('depth')}
-                className="w-full flex items-center justify-between gap-3 p-4 rounded-2xl bg-white/60 dark:bg-white/[0.05] border border-white/75 dark:border-white/[0.09] hover:bg-white/85 dark:hover:bg-white/[0.08] transition-colors text-left"
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-xl bg-black/[0.05] dark:bg-white/[0.08] text-[#4A4361] dark:text-[#D5CEE8] flex items-center justify-center shrink-0">
-                    <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              {/* Effort */}
+              <div className="rounded-2xl bg-white/85 dark:bg-[#1E1930]/85 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setModelSheetPage('depth')}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-black/[0.025] dark:hover:bg-white/[0.04] transition-colors duration-100 text-left"
+                >
+                  <span className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                    Effort
                   </span>
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                      Response Depth
-                    </p>
-                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] dark:text-[#C4B5FD] shrink-0 capitalize">
+                    <span>{effortLevel}</span>
+                    <ChevronRight className="w-4 h-4" aria-hidden="true" />
+                  </span>
+                </button>
+              </div>
+
+              {/* More Models */}
+              <div className="rounded-2xl bg-white/85 dark:bg-[#1E1930]/85 overflow-hidden">
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 opacity-70 select-none">
+                  <span className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                    More models
+                  </span>
+                  <span className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5]">
+                    Coming soon
+                  </span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] dark:text-[#C4B5FD] shrink-0">
-                  <span>{getModeLabel(thread.mode)}</span>
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                </span>
-              </button>
+              </div>
             </motion.div>
           ) : (
             <motion.div
               key="sheet-depth"
-              initial={{ opacity: 0, x: 10 }}
+              initial={{ opacity: 0, x: 8 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: 10 }}
-              transition={{ duration: 0.18, ease: VESPER_EASE }}
-              className="space-y-2.5"
+              exit={{ opacity: 0, x: 8 }}
+              transition={{ duration: 0.1, ease: VESPER_EASE }}
+              className="space-y-3"
             >
-              {REASONING_MODES.map((item) => {
-                const selected = item.id === thread.mode;
-                const hasBirthdayPass = item.id === 'deep' && deepPassesRemaining > 0;
-                const locked = !canUseReasoningMode(planId, item.id) && !hasBirthdayPass;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setWrapSheetOpen(false);
-                      setModelSheetPage('main');
-                      if (locked) {
-                        onOpenBilling();
-                        return;
-                      }
-                      onChangeMode(item.id);
-                    }}
-                    className={`w-full flex items-start justify-between gap-3 p-4 rounded-2xl text-left border transition-colors ${selected
-                      ? 'bg-[#6D28D9]/10 dark:bg-[#8B5CF6]/20 border-[#6D28D9]/45 dark:border-[#8B5CF6]/55'
-                      : 'bg-white/55 dark:bg-white/[0.04] border-white/70 dark:border-white/[0.08] hover:bg-white/85 dark:hover:bg-white/[0.08]'
-                      }`}
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                        <span>{item.label}</span>
-                        {SHOW_MODEL_TAGS_IN_REASONING && (
-                          <span className="text-xs font-normal text-[#645E78] dark:text-[#9E97B5]">
-                            · {item.modelTag}
-                          </span>
-                        )}
-                        {hasBirthdayPass && !canUseReasoningMode(planId, item.id) && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-amber-500/15 text-amber-800 dark:bg-amber-400/18 dark:text-amber-300 tabular-nums">
-                            {deepPassesRemaining} free
-                          </span>
-                        )}
+              <div className="rounded-2xl bg-white/85 dark:bg-[#1E1930]/85 overflow-hidden divide-y divide-black/[0.06] dark:divide-white/[0.08]">
+                {(
+                  [
+                    { id: 'low', label: 'Low', mode: 'instant' },
+                    { id: 'medium', label: 'Medium', mode: 'balanced' },
+                    { id: 'high', label: 'High', mode: 'deep' },
+                    { id: 'extra', label: 'Extra', mode: 'deep' },
+                    { id: 'max', label: 'Max', mode: 'deep' },
+                  ] as const
+                ).map((item) => {
+                  const selected = effortLevel === item.id;
+                  const hasBirthdayPass = item.mode === 'deep' && deepPassesRemaining > 0;
+                  const locked = !canUseReasoningMode(planId, item.mode) && !hasBirthdayPass;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setWrapSheetOpen(false);
+                        setModelSheetPage('main');
+                        if (locked) {
+                          onOpenBilling();
+                          return;
+                        }
+                        setEffortLevel(item.id);
+                        onChangeMode(item.mode);
+                      }}
+                      className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.04] transition-colors"
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                          {item.label}
+                        </span>
                         {locked && (
                           <span className="inline-flex items-center gap-1 text-xs font-medium text-[#6D28D9] dark:text-[#C4B5FD]">
                             · <Lock className="w-3 h-3" aria-hidden="true" /> Plus
                           </span>
                         )}
                       </div>
-                      <p className="text-xs text-[#645E78] dark:text-[#9E97B5] leading-relaxed">
-                        {item.description}
-                      </p>
-                    </div>
-                    {selected && !locked && (
-                      <Check
-                        className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] mt-0.5 shrink-0"
-                        aria-hidden="true"
-                      />
-                    )}
-                  </button>
-                );
-              })}
+                      {selected && (
+                        <Check
+                          className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <p className="px-1 text-xs text-[#645E78] dark:text-[#9E97B5] leading-relaxed">
+                Higher effort produces more thoughtful, thorough replies—ideal for big decisions and detailed writing.
+              </p>
             </motion.div>
           )}
         </AnimatePresence>
@@ -1860,6 +2067,218 @@ export function ChatView({
           </div>
         </IosBottomSheet>
       )}
+
+      <IosBottomSheet
+        open={Boolean(feedbackSheet)}
+        onClose={() => {
+          if (!feedbackSubmitting) setFeedbackSheet(null);
+        }}
+        title="Submit feedback"
+      >
+        <div className="space-y-4">
+          {feedbackSheet?.rating === 'dislike' && (
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                What type of issue?
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {DISLIKE_ISSUE_OPTIONS.map((issue) => {
+                  const selected = feedbackIssue === issue;
+                  return (
+                    <motion.button
+                      key={issue}
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      transition={VESPER_BOUNCE_SPRING}
+                      onClick={() => setFeedbackIssue(issue)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors ${selected
+                        ? 'bg-[#6D28D9] text-white border-[#6D28D9] shadow-sm'
+                        : 'bg-black/[0.03] dark:bg-white/[0.05] border-black/[0.07] dark:border-white/[0.09] text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.06] dark:hover:bg-white/[0.09]'
+                        }`}
+                    >
+                      {issue}
+                    </motion.button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <label
+              htmlFor="vesper-feedback-details"
+              className="block text-xs font-medium text-[#14111E] dark:text-[#F4F2FA]"
+            >
+              Details <span className="text-[#645E78] dark:text-[#9E97B5] font-normal">(optional)</span>
+            </label>
+            <textarea
+              id="vesper-feedback-details"
+              rows={3}
+              maxLength={1000}
+              value={feedbackDetails}
+              onChange={(e) => {
+                setFeedbackDetails(e.target.value);
+                e.currentTarget.style.height = 'auto';
+                e.currentTarget.style.height = `${Math.min(e.currentTarget.scrollHeight, 200)}px`;
+              }}
+              placeholder={
+                feedbackSheet?.rating === 'like'
+                  ? 'What made this reply helpful or accurate?'
+                  : 'Tell us what went wrong or what you expected instead...'
+              }
+              className="w-full rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed bg-white/70 dark:bg-white/[0.05] border border-black/[0.08] dark:border-white/[0.1] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78]/80 dark:placeholder:text-[#9E97B5]/70 focus:border-[#6D28D9] focus:outline-none transition-colors resize-none overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-h-[88px] max-h-[200px]"
+            />
+          </div>
+
+          <p className="text-[11.5px] leading-relaxed text-[#645E78] dark:text-[#9E97B5]">
+            Submitting this feedback shares this conversation with Cloudline to help improve Vesper&apos;s quality and reliability.{' '}
+            <button
+              type="button"
+              onClick={(e) => e.preventDefault()}
+              className="text-sky-600 dark:text-sky-400 hover:underline font-medium"
+            >
+              Learn more
+            </button>
+          </p>
+
+          <div className="flex items-center justify-end gap-2 pt-1">
+            <button
+              type="button"
+              disabled={feedbackSubmitting}
+              onClick={() => setFeedbackSheet(null)}
+              className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-medium text-[#645E78] dark:text-[#9E97B5] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
+            >
+              Cancel
+            </button>
+            <motion.button
+              type="button"
+              disabled={feedbackSubmitting}
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.96 }}
+              transition={VESPER_BOUNCE_SPRING}
+              onClick={() => void handleSubmitFeedback()}
+              className="px-4 py-2.5 min-h-[42px] rounded-xl text-xs sm:text-sm font-semibold ios-plum-button text-white"
+            >
+              {feedbackSubmitting ? 'Submitting…' : 'Submit'}
+            </motion.button>
+          </div>
+        </div>
+      </IosBottomSheet>
+
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <AnimatePresence>
+            {userMsgMenu && (
+              <div className="fixed inset-0 z-[80]">
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.16, ease: VESPER_EASE }}
+                  className="fixed inset-0 bg-transparent"
+                  onClick={() => setUserMsgMenu(null)}
+                />
+                {(() => {
+                  const menuHeight = 184;
+                  const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+                  const vw = typeof window !== 'undefined' ? window.innerWidth : 400;
+                  const fitsBelow = userMsgMenu.anchorBottom + 8 + menuHeight < vh - 16;
+                  const right = Math.max(12, vw - userMsgMenu.anchorRight);
+                  const posStyle = fitsBelow
+                    ? { top: userMsgMenu.anchorBottom + 8, right }
+                    : { bottom: vh - userMsgMenu.anchorTop + 8, right };
+                  return (
+                    <motion.div
+                      initial={{ scale: 0.92, y: fitsBelow ? -4 : 4 }}
+                      animate={{ scale: 1, y: 0 }}
+                      exit={{ scale: 0.94, y: fitsBelow ? -4 : 4, opacity: 0 }}
+                      transition={VESPER_BOUNCE_SPRING}
+                      onClick={(e) => e.stopPropagation()}
+                      style={posStyle}
+                      className={`fixed z-10 w-max min-w-[176px] rounded-[22px] ios-glass-composer border shadow-2xl overflow-hidden will-change-transform ${fitsBelow ? 'origin-top-right' : 'origin-bottom-right'
+                        }`}
+                    >
+                      <div className="px-4 py-2.5 text-[11px] font-medium text-[#645E78] dark:text-[#9E97B5] tabular-nums border-b border-black/[0.06] dark:border-white/[0.08]">
+                        {(() => {
+                          const d = new Date(userMsgMenu.createdAt);
+                          const now = new Date();
+                          const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+                          const yesterdayStart = todayStart - 86400000;
+                          const timeStr = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                          if (d.getTime() >= todayStart) return timeStr;
+                          if (d.getTime() >= yesterdayStart) return `Yesterday, ${timeStr}`;
+                          const dateStr = d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+                          return `${dateStr}, ${timeStr}`;
+                        })()}
+                      </div>
+
+                      <div className="p-1.5 space-y-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleCopyMessage(userMsgMenu.id, userMsgMenu.text);
+                            setUserMsgMenu(null);
+                          }}
+                          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors text-left"
+                        >
+                          <Copy className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                          <span>Copy</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const text = userMsgMenu.text;
+                            setUserMsgMenu(null);
+                            setSelectTextContent(text);
+                          }}
+                          className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors text-left"
+                        >
+                          <Type className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                          <span>Select text</span>
+                        </button>
+
+                        {onEditMessage && !isStreaming && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const { id, text } = userMsgMenu;
+                              setUserMsgMenu(null);
+                              startEditingMessage(id, text);
+                            }}
+                            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors text-left"
+                          >
+                            <PenLine className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" aria-hidden="true" />
+                            <span>Edit message</span>
+                          </button>
+                        )}
+                      </div>
+                    </motion.div>
+                  );
+                })()}
+              </div>
+            )}
+          </AnimatePresence>,
+          document.body,
+        )}
+
+      <IosBottomSheet
+        open={selectTextContent !== null}
+        onClose={() => setSelectTextContent(null)}
+        title="Select text"
+        hideHandle
+        showCloseButton
+        fullScreen
+        hideHeaderDivider
+      >
+        <textarea
+          readOnly
+          value={selectTextContent ?? ''}
+          rows={12}
+          aria-label="Selectable message text"
+          className="w-full min-h-[60vh] bg-transparent border-0 p-0 text-[15px] leading-relaxed text-[#14111E] dark:text-[#F4F2FA] focus:outline-none resize-none select-text"
+        />
+      </IosBottomSheet>
 
     </div>
   );

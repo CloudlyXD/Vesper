@@ -5,7 +5,7 @@ import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
-import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { FunctionCallingConfigMode, GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 import { getApp, getApps, initializeApp, type App as FirebaseAdminApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
@@ -111,6 +111,7 @@ interface IncomingMessage {
 }
 
 interface ChatRequestBody {
+  webSearch?: boolean;
   messages?: IncomingMessage[];
   systemInstruction?: string;
   mode?: ReasoningMode;
@@ -677,6 +678,40 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  app.post('/api/feedback', async (req: Request, res: Response) => {
+    const hasAuthHeader = Boolean(req.header('authorization')?.trim());
+    let uid: string | undefined;
+    let email: string | undefined;
+    if (hasAuthHeader) {
+      const authResult = await verifyBearerUser(req);
+      if (authResult.ok) {
+        uid = authResult.uid;
+        email = authResult.email;
+        await upsertAccount(authResult.uid, authResult.email, authResult.name);
+      }
+    }
+    const rating = req.body?.rating === 'dislike' ? 'dislike' : 'like';
+    const issueType =
+      typeof req.body?.issueType === 'string' ? req.body.issueType.slice(0, 60) : undefined;
+    const details =
+      typeof req.body?.details === 'string' ? req.body.details.trim().slice(0, 1000) : '';
+    const threadId =
+      typeof req.body?.threadId === 'string' ? req.body.threadId.slice(0, 80) : '';
+    const messageId =
+      typeof req.body?.messageId === 'string' ? req.body.messageId.slice(0, 80) : '';
+
+    await logAction({
+      actorType: uid ? 'user' : 'incognito',
+      uid,
+      email,
+      ip: getClientIp(req),
+      fingerprint: req.header('x-guest-fingerprint'),
+      action: rating === 'like' ? 'FEEDBACK_LIKE' : 'FEEDBACK_DISLIKE',
+      detail: [threadId, messageId, issueType, details].filter(Boolean).join(' | ').slice(0, 400),
+    });
+    res.json({ ok: true });
+  });
+
   app.get('/api/admin/database', async (req: Request, res: Response) => {
     if (!isAdminAuthorized(req)) {
       res.status(403).json({
@@ -786,7 +821,7 @@ async function startServer() {
       guestKeys = getOrCreateGuestKeys(req, res);
     }
 
-    const { messages, systemInstruction, mode = 'balanced', stream = true, threadId, threadTitle, wrapId, wrapName } = req.body ?? {};
+    const { messages, systemInstruction, mode = 'balanced', stream = true, webSearch = false, threadId, threadTitle, wrapId, wrapName } = req.body ?? {};
 
     if (!Array.isArray(messages) || messages.length === 0 || messages.length > 60) {
       res.status(400).json({ error: 'Provide between 1 and 60 messages.' });
@@ -908,57 +943,206 @@ async function startServer() {
     let lastErr: unknown = null;
     let emittedAnyDelta = false;
 
+    const tavilyApiKey = process.env.TAVILY_API_KEY?.trim() || '';
+    const FORCE_WEB_SEARCH_PATTERNS: RegExp[] = [
+      /\b(check|search|browse|look\s*up|verify|find|pull|fetch|get|grab)\b.{0,24}\b(the\s+)?(web|internet|online|google|net|sites?|sources?)\b/i,
+      /\b(web\s*search|search\s*web|google\s*(it|this|that)|look\s*it\s*up|check\s*online|search\s*online|browse\s*online)\b/i,
+      /\bcan\s+(u|you)\s+(please\s+)?(check|verify|look\s*up|confirm|search)\b/i,
+      /\b(from|on|via)\s+the\s+(web|internet|net)\b/i,
+      /\b(check\s+live|live\s+(update|score|news|price|data)|real[-\s]?time\s+(info|data|news|price))\b/i,
+    ];
+    const lastUserText = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+    const promptRequestsWebSearch = FORCE_WEB_SEARCH_PATTERNS.some((re) => re.test(lastUserText));
+    const effectiveForceWebSearch = Boolean(webSearch || promptRequestsWebSearch);
+    const webSearchTool = {
+      functionDeclarations: [
+        {
+          name: 'web_search',
+          description:
+            'Search the live web for up-to-date facts, current events, sports scores/winners, prices, weather, recent releases, or anything that may have changed after your knowledge cutoff.',
+          parameters: {
+            type: Type.OBJECT,
+            properties: {
+              query: {
+                type: Type.STRING,
+                description: 'Concise, specific search query to look up on the web.',
+              },
+            },
+            required: ['query'],
+          },
+        },
+      ],
+    };
+
+    const runTavilySearch = async (query: string) => {
+      try {
+        const tavilyRes = await fetch('https://api.tavily.com/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            api_key: tavilyApiKey,
+            query,
+            search_depth: 'basic',
+            include_answer: false,
+            max_results: 5,
+          }),
+        });
+        if (!tavilyRes.ok) {
+          return [];
+        }
+        const data = (await tavilyRes.json()) as {
+          results?: Array<{ title?: string; url?: string; content?: string }>;
+        };
+        return (data.results ?? [])
+          .filter((r) => typeof r.url === 'string' && r.url.trim().length > 0)
+          .map((r) => {
+            const url = r.url!.trim();
+            let domain = '';
+            try {
+              domain = new URL(url).hostname.replace(/^www\./, '');
+            } catch {
+              domain = url;
+            }
+            return {
+              title: (r.title ?? domain).trim(),
+              url,
+              domain,
+              snippet: (r.content ?? '').trim().slice(0, 600),
+            };
+          });
+      } catch {
+        return [];
+      }
+    };
+
     for (const cfg of fallbackConfigs) {
       const canThink = mode !== 'instant';
-      const config = {
-        ...(trimmedSystem ? { systemInstruction: trimmedSystem } : {}),
-        thinkingConfig: {
-          thinkingLevel: cfg.thinkingLevel,
-          includeThoughts: canThink,
-        },
-      };
+      const baseSystem = [
+        trimmedSystem,
+        tavilyApiKey
+          ? 'You have access to a live `web_search` tool. Use it automatically whenever the user asks about recent events, current winners/scores, live prices, weather, or anything that may have changed. Cite sources naturally with markdown links when using search results.'
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx++) {
         if (deadKeys.has(keyIdx)) continue;
         try {
           const ai = createAiClient(apiKeys[keyIdx]);
-          const responseStream = await ai.models.generateContentStream({
-            model: cfg.model,
-            contents,
-            config,
-          });
-
+          const loopContents: any[] = [...contents];
           let fullStreamed = '';
           let fullThoughts = '';
+          const searchQueries: string[] = [];
+          const searchSources: Array<{ title: string; url: string; domain: string; snippet?: string }> = [];
+          const seenSearchUrls = new Set<string>();
           let firstThoughtAt: number | null = null;
           let firstAnswerAt: number | null = null;
-          for await (const chunk of responseStream) {
-            const parts = chunk.candidates?.[0]?.content?.parts;
-            if (Array.isArray(parts) && parts.length > 0) {
-              for (const part of parts) {
-                const partText = typeof part.text === 'string' ? part.text : '';
-                if (!partText) continue;
-                if (part.thought && canThink) {
-                  if (firstThoughtAt === null) firstThoughtAt = Date.now();
-                  emittedAnyDelta = true;
-                  fullThoughts += partText;
-                  res.write(`data: ${JSON.stringify({ type: 'thought', text: partText })}\n\n`);
-                } else if (!part.thought) {
+
+          for (let round = 0; round < 4; round++) {
+            const forceSearchThisTurn = Boolean(tavilyApiKey && effectiveForceWebSearch && round === 0);
+            const turnConfig: Record<string, unknown> = {
+              ...(baseSystem ? { systemInstruction: baseSystem } : {}),
+              thinkingConfig: {
+                thinkingLevel: cfg.thinkingLevel,
+                includeThoughts: canThink,
+              },
+              ...(tavilyApiKey
+                ? {
+                    tools: [webSearchTool],
+                    ...(forceSearchThisTurn
+                      ? {
+                          toolConfig: {
+                            functionCallingConfig: {
+                              mode: FunctionCallingConfigMode.ANY,
+                              allowedFunctionNames: ['web_search'],
+                            },
+                          },
+                        }
+                      : {}),
+                  }
+                : {}),
+            };
+
+            const responseStream = await ai.models.generateContentStream({
+              model: cfg.model,
+              contents: loopContents,
+              config: turnConfig,
+            });
+
+            const pendingCalls: Array<{ name: string; args: Record<string, unknown>; rawPart: unknown }> = [];
+
+            for await (const chunk of responseStream) {
+              const parts = chunk.candidates?.[0]?.content?.parts;
+              if (Array.isArray(parts) && parts.length > 0) {
+                for (const part of parts as any[]) {
+                  if (part.functionCall && part.functionCall.name === 'web_search') {
+                    pendingCalls.push({
+                      name: part.functionCall.name,
+                      args: (part.functionCall.args ?? {}) as Record<string, unknown>,
+                      rawPart: part,
+                    });
+                    continue;
+                  }
+                  const partText = typeof part.text === 'string' ? part.text : '';
+                  if (!partText) continue;
+                  if (part.thought && canThink) {
+                    if (firstThoughtAt === null) firstThoughtAt = Date.now();
+                    emittedAnyDelta = true;
+                    fullThoughts += partText;
+                    res.write(`data: ${JSON.stringify({ type: 'thought', text: partText })}\n\n`);
+                  } else if (!part.thought) {
+                    if (firstAnswerAt === null) firstAnswerAt = Date.now();
+                    emittedAnyDelta = true;
+                    fullStreamed += partText;
+                    res.write(`data: ${JSON.stringify({ type: 'delta', text: partText })}\n\n`);
+                  }
+                }
+              } else {
+                const delta = chunk.text ?? '';
+                if (delta) {
                   if (firstAnswerAt === null) firstAnswerAt = Date.now();
                   emittedAnyDelta = true;
-                  fullStreamed += partText;
-                  res.write(`data: ${JSON.stringify({ type: 'delta', text: partText })}\n\n`);
+                  fullStreamed += delta;
+                  res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
                 }
               }
-            } else {
-              const delta = chunk.text ?? '';
-              if (delta) {
-                if (firstAnswerAt === null) firstAnswerAt = Date.now();
-                emittedAnyDelta = true;
-                fullStreamed += delta;
-                res.write(`data: ${JSON.stringify({ type: 'delta', text: delta })}\n\n`);
-              }
             }
+
+            if (pendingCalls.length === 0 || !tavilyApiKey || round === 3) {
+              break;
+            }
+
+            const modelCallParts = pendingCalls.map((c) => c.rawPart);
+            const responseParts: any[] = [];
+            for (const call of pendingCalls) {
+              const query = typeof call.args.query === 'string' ? call.args.query.trim() : '';
+              if (!query) continue;
+              emittedAnyDelta = true;
+              if (!searchQueries.includes(query)) searchQueries.push(query);
+              res.write(`data: ${JSON.stringify({ type: 'search_start', query })}\n\n`);
+              const sources = await runTavilySearch(query);
+              for (const src of sources) {
+                if (!seenSearchUrls.has(src.url)) {
+                  seenSearchUrls.add(src.url);
+                  searchSources.push(src);
+                }
+              }
+              res.write(`data: ${JSON.stringify({ type: 'search_results', query, sources })}\n\n`);
+              responseParts.push({
+                functionResponse: {
+                  name: 'web_search',
+                  response: { query, results: sources },
+                },
+              });
+            }
+
+            if (responseParts.length === 0) {
+              break;
+            }
+
+            loopContents.push({ role: 'model', parts: modelCallParts });
+            loopContents.push({ role: 'user', parts: responseParts });
           }
 
           const latencyMs = Date.now() - startedAt;
@@ -982,6 +1166,15 @@ async function startServer() {
             assistantText: fullStreamed,
             ...(fullThoughts ? { thoughts: fullThoughts } : {}),
             ...(thinkingMs !== undefined ? { thinkingMs } : {}),
+            ...(searchQueries.length > 0
+              ? {
+                  webSearch: {
+                    queries: searchQueries,
+                    sources: searchSources,
+                    status: 'done' as const,
+                  },
+                }
+              : {}),
             model: cfg.model,
             latencyMs,
           });

@@ -38,6 +38,11 @@ create table if not exists public.vesper_messages (
   mode text,
   model text,
   latency_ms integer,
+  thoughts text,
+  thinking_ms integer,
+  web_search jsonb,
+  branches_json jsonb,
+  active_branch_index integer,
   created_at timestamptz not null default now()
 );
 

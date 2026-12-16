@@ -1,4 +1,22 @@
 @import "tailwindcss";
+
+@keyframes vesper-star-twinkle {
+  0%, 100% {
+    opacity: 0.15;
+    transform: translateY(0px) scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.25);
+  }
+}
+
+.vesper-star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: vesper-star-twinkle 2.8s ease-in-out infinite;
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
@@ -124,7 +142,7 @@ html.dark .ios-glass-composer {
 html.dark .vesper-top-scrim {
   background: linear-gradient(to bottom,
       #08070D 0%,
-      #08070D 38%,
+      #08070D 22%,
       rgba(8, 7, 13, 0) 100%);
 }
 

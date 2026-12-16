@@ -5,18 +5,19 @@ import {
   ChevronRight,
   CreditCard,
   Download,
+  LogIn,
   LogOut,
+  Palette,
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  User,
 } from 'lucide-react';
 import { VESPER_BOUNCE_SPRING, VESPER_EASE } from '../utils/motion';
 import type {
   AppSettings,
   ChatThread,
-  ChatVibe,
   PersonalizationPrefs,
-  ReasoningMode,
   SettingsPage,
   ThemePreference,
   UserProfile,
@@ -105,7 +106,7 @@ function SectionGroup({
           {title}
         </h2>
       )}
-      <div className="rounded-[24px] ios-glass-card overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
+      <div className="rounded-[22px] ios-glass-card overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.07]">
         {children}
       </div>
     </div>
@@ -115,52 +116,41 @@ function SectionGroup({
 function SettingsNavRow({
   icon: Icon,
   label,
-  subtitle,
-  value,
-  badgeDot,
+  tone = 'default',
   onClick,
 }: {
-  icon?: typeof SlidersHorizontal;
+  icon: typeof SlidersHorizontal;
   label: string;
-  subtitle: string;
-  value?: string;
-  badgeDot?: boolean;
+  tone?: 'default' | 'danger';
   onClick: () => void;
 }) {
+  const isDanger = tone === 'danger';
+
   return (
     <button
       type="button"
       onClick={onClick}
-      className="w-full flex items-center justify-between gap-3 px-4 py-3.5 min-h-[60px] text-left hover:bg-white/60 dark:hover:bg-white/[0.05] active:bg-black/[0.03] dark:active:bg-white/[0.07] transition-colors"
+      className={`w-full flex items-center gap-3.5 px-4 sm:px-5 py-3.5 min-h-[54px] text-left transition-colors ${isDanger
+        ? 'hover:bg-rose-500/10 active:bg-rose-500/15'
+        : 'hover:bg-white/60 dark:hover:bg-white/[0.05] active:bg-black/[0.03] dark:active:bg-white/[0.07]'
+        }`}
     >
-      <div className="flex items-center gap-3 min-w-0">
-        {Icon && (
-          <Icon className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" aria-hidden="true" />
-        )}
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA] truncate">
-              {label}
-            </p>
-            {badgeDot && (
-              <span
-                className="w-1.5 h-1.5 rounded-full bg-[#6D28D9] dark:bg-[#A78BFA] shrink-0"
-                aria-label="Active"
-              />
-            )}
-          </div>
-          <p className="text-xs text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5">{subtitle}</p>
-        </div>
-      </div>
-
-      <div className="flex items-center gap-2 shrink-0">
-        {value && (
-          <span className="text-xs font-medium text-[#645E78] dark:text-[#9E97B5] hidden sm:inline">
-            {value}
-          </span>
-        )}
-        <ChevronRight className="w-4 h-4 text-[#645E78]/80 dark:text-[#9E97B5]/80" aria-hidden="true" />
-      </div>
+      <Icon
+        className={`w-[18px] h-[18px] shrink-0 ${isDanger
+          ? 'text-rose-600 dark:text-rose-400'
+          : 'text-[#6D28D9] dark:text-[#A78BFA]'
+          }`}
+        strokeWidth={1.75}
+        aria-hidden="true"
+      />
+      <span
+        className={`text-[15px] font-medium truncate ${isDanger
+          ? 'text-rose-600 dark:text-rose-400'
+          : 'text-[#14111E] dark:text-[#F4F2FA]'
+          }`}
+      >
+        {label}
+      </span>
     </button>
   );
 }
@@ -378,11 +368,11 @@ function PromptEditorDialog({
     const isDesktop = typeof window !== 'undefined' && window.innerWidth >= 768;
     const raf = isDesktop
       ? window.requestAnimationFrame(() => {
-          const el = textareaRef.current;
-          if (!el) return;
-          el.focus();
-          el.setSelectionRange(el.value.length, el.value.length);
-        })
+        const el = textareaRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      })
       : 0;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCloseRef.current();
@@ -539,13 +529,13 @@ function IosToggleRow({
 }
 
 const PAGE_TITLES: Record<Exclude<SettingsPage, 'root'>, { title: string; subtitle: string }> = {
-  'custom-prompt': {
-    title: 'Custom Prompt',
-    subtitle: 'Shape how Vesper thinks, speaks, and formats every reply.',
+  account: {
+    title: 'Account',
+    subtitle: 'Your profile, nickname, birthday, and active workspace plan.',
   },
   personalization: {
     title: 'Personalization',
-    subtitle: 'Your name, birthday, tone, and Roleplay Theater voice.',
+    subtitle: 'Custom prompt instructions and Roleplay Theater preferences.',
   },
   general: {
     title: 'General & Appearance',
@@ -586,17 +576,11 @@ export function SettingsView({
   const savedInstructions = personalization.customInstructions ?? '';
   const savedAboutUser = personalization.aboutUser ?? '';
   const customPromptEnabled = personalization.customPromptEnabled !== false;
-  const hasPromptContent = Boolean(savedInstructions.trim() || savedAboutUser.trim());
-  const hasActiveCustomPrompt = customPromptEnabled && hasPromptContent;
 
   const activePlan = getPlanById(profile?.planId ?? 'starter');
   const savedThreadsCount = threads.filter(
     (t) => t.messages.length > 0 || (t.messageCount ?? 0) > 0,
   ).length;
-  const quotaPct =
-    profile && profile.messageQuota > 0
-      ? Math.min(100, Math.round((profile.messagesUsed / profile.messageQuota) * 100))
-      : 0;
 
   const handleExport = () => {
     const payload = JSON.stringify({ exportedAt: new Date().toISOString(), threads }, null, 2);
@@ -608,21 +592,6 @@ export function SettingsView({
     anchor.click();
     URL.revokeObjectURL(url);
   };
-
-  const depthLabel =
-    settings.defaultMode === 'instant'
-      ? 'Quick'
-      : settings.defaultMode === 'deep'
-        ? 'Deep'
-        : 'Balanced';
-  const themeLabel = settings.theme === 'dark' ? 'Dark' : 'Light';
-  const vibeLabel =
-    personalization.chatVibe.charAt(0).toUpperCase() + personalization.chatVibe.slice(1);
-  const customPromptStatusValue = !customPromptEnabled
-    ? 'Paused'
-    : hasPromptContent
-      ? 'Active'
-      : 'Not set';
 
   return (
     <div
@@ -638,178 +607,68 @@ export function SettingsView({
               animate={{ opacity: 1, x: 0 }}
               exit={{ opacity: 0, x: -12 }}
               transition={{ duration: 0.18, ease: VESPER_EASE }}
-              className="space-y-6"
+              className="space-y-4"
             >
               {/* Settled Header */}
-              <div className="space-y-1 px-0.5">
+              <div className="px-1 pb-1">
                 <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[#14111E] dark:text-[#F4F2FA] [text-wrap:balance]">
                   Settings
                 </h1>
-                <p className="text-sm text-[#645E78] dark:text-[#9E97B5]">
-                  Manage your account, customize Vesper, and tune your preferences.
-                </p>
               </div>
 
-              {/* Account & Plan Hero Card */}
-              <SectionGroup title="Account">
-                {isSignedIn && profile ? (
-                  <>
-                    <div className="flex items-center justify-between gap-3 px-4 py-4">
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        {profile.photoURL ? (
-                          <img
-                            src={profile.photoURL}
-                            alt={profile.displayName}
-                            referrerPolicy="no-referrer"
-                            className="w-11 h-11 rounded-full object-cover shrink-0 border border-white/80 dark:border-white/15"
-                          />
-                        ) : (
-                          <div className="w-11 h-11 rounded-full ios-plum-button text-white text-sm font-semibold flex items-center justify-center shrink-0">
-                            {profile.displayName.slice(0, 1).toUpperCase()}
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA] truncate">
-                              {profile.displayName}
-                            </p>
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#6D28D9]/12 text-[#6D28D9] dark:bg-[#8B5CF6]/20 dark:text-[#C4B5FD] shrink-0">
-                              {activePlan.name}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5">
-                            {profile.email}
-                          </p>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void onSignOut()}
-                        className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl text-xs font-medium text-[#645E78] dark:text-[#9E97B5] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] shrink-0 transition-colors"
-                      >
-                        <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Sign out</span>
-                      </button>
-                    </div>
-
-                    <div className="px-4 py-3 space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#4A4361] dark:text-[#C5BEDB]">
-                          Monthly usage
-                        </span>
-                        <span className="text-[#645E78] dark:text-[#9E97B5] tabular-nums">
-                          {profile.messagesUsed.toLocaleString()} /{' '}
-                          {profile.messageQuota.toLocaleString()} ({quotaPct}%)
-                        </span>
-                      </div>
-                      <div className="h-1.5 rounded-full bg-black/[0.06] dark:bg-white/[0.08] overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-gradient-to-r from-[#7C3AED] to-[#6D28D9] transition-all duration-300"
-                          style={{ width: `${quotaPct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={onOpenBilling}
-                      className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] text-left hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors"
-                    >
-                      <div className="flex items-center gap-3">
-                        <CreditCard
-                          className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]"
-                          aria-hidden="true"
-                        />
-                        <span className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                          Manage Plan &amp; Billing
-                        </span>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#645E78]" aria-hidden="true" />
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4">
-                      <div>
-                        <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                          Guest Mode
-                        </p>
-                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
-                          Sign in with Google to save your chats, custom prompts, and characters.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onRequireSignIn(
-                            'Sign in with Google to save your chats, custom prompts, and characters.',
-                          )
-                        }
-                        className="px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold ios-plum-button text-white shrink-0"
-                      >
-                        Sign in with Google
-                      </button>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onOpenBilling}
-                      className="w-full flex items-center justify-between px-4 py-3.5 min-h-[54px] text-left hover:bg-white/60 dark:hover:bg-white/[0.05] transition-colors"
-                    >
-                      <div className="flex items-center gap-3">
-                        <CreditCard
-                          className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]"
-                          aria-hidden="true"
-                        />
-                        <span className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                          View Plans &amp; Pricing
-                        </span>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-[#645E78]" aria-hidden="true" />
-                    </button>
-                  </>
-                )}
-              </SectionGroup>
-
-              {/* Intelligence & Personalization Group */}
-              <SectionGroup title="Intelligence & Personalization">
+              {/* Account & Billing */}
+              <SectionGroup>
                 <SettingsNavRow
-                  label="Custom Prompt"
-                  subtitle={
-                    hasPromptContent
-                      ? (savedInstructions.trim() || savedAboutUser.trim())
-                      : 'Persistent instructions and context for Vesper'
-                  }
-                  value={customPromptStatusValue}
-                  badgeDot={hasActiveCustomPrompt}
-                  onClick={() => onChangePage('custom-prompt')}
+                  icon={User}
+                  label="Account"
+                  onClick={() => onChangePage('account')}
                 />
                 <SettingsNavRow
-                  label="Personalization"
-                  subtitle={
-                    personalization.nickname.trim()
-                      ? `Calls you ${personalization.nickname.trim()} · ${vibeLabel}`
-                      : `Tone: ${vibeLabel}`
-                  }
-                  value={vibeLabel}
-                  onClick={() => onChangePage('personalization')}
+                  icon={CreditCard}
+                  label="Billing"
+                  onClick={onOpenBilling}
                 />
               </SectionGroup>
 
-              {/* App & Data Group */}
-              <SectionGroup title="App & Data">
+              {/* Appearance, Personalization & Privacy */}
+              <SectionGroup>
+                <SettingsNavRow
+                  icon={Palette}
+                  label="General & Appearance"
+                  onClick={() => onChangePage('general')}
+                />
                 <SettingsNavRow
                   icon={SlidersHorizontal}
-                  label="General & Appearance"
-                  subtitle="Theme, response depth, streaming, and shortcuts"
-                  value={`${themeLabel} · ${depthLabel}`}
-                  onClick={() => onChangePage('general')}
+                  label="Personalization"
+                  onClick={() => onChangePage('personalization')}
                 />
                 <SettingsNavRow
                   icon={ShieldCheck}
                   label="Data & Privacy"
-                  subtitle={`${savedThreadsCount} saved ${savedThreadsCount === 1 ? 'conversation' : 'conversations'} on device`}
                   onClick={() => onChangePage('data')}
                 />
+              </SectionGroup>
+
+              {/* Auth Action */}
+              <SectionGroup>
+                {isSignedIn && profile ? (
+                  <SettingsNavRow
+                    icon={LogOut}
+                    label="Sign out"
+                    tone="danger"
+                    onClick={() => void onSignOut()}
+                  />
+                ) : (
+                  <SettingsNavRow
+                    icon={LogIn}
+                    label="Sign in with Google"
+                    onClick={() =>
+                      onRequireSignIn(
+                        'Sign in with Google to save your chats, custom prompts, and characters.',
+                      )
+                    }
+                  />
+                )}
               </SectionGroup>
             </motion.div>
           ) : (
@@ -831,31 +690,156 @@ export function SettingsView({
                 </p>
               </div>
 
-              {page === 'custom-prompt' && (
+              {page === 'account' && (
+                <div className="space-y-4">
+                  <SectionGroup>
+                    {isSignedIn && profile ? (
+                      <>
+                        <div className="flex items-center gap-3.5 px-4 py-4">
+                          {profile.photoURL ? (
+                            <img
+                              src={profile.photoURL}
+                              alt={profile.displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-11 h-11 rounded-full object-cover shrink-0 border border-white/80 dark:border-white/15"
+                            />
+                          ) : (
+                            <div className="w-11 h-11 rounded-full ios-plum-button text-white text-sm font-semibold flex items-center justify-center shrink-0">
+                              {profile.displayName.slice(0, 1).toUpperCase()}
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA] truncate">
+                                {profile.displayName}
+                              </p>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#6D28D9]/12 text-[#6D28D9] dark:bg-[#8B5CF6]/20 dark:text-[#C4B5FD] shrink-0">
+                                {activePlan.name}
+                              </span>
+                            </div>
+                            <p className="text-xs text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5">
+                              {profile.email}
+                            </p>
+                          </div>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-4">
+                          <div>
+                            <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                              Guest Mode
+                            </p>
+                            <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
+                              Sign in with Google to save your chats, custom prompts, and characters.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onRequireSignIn(
+                                'Sign in with Google to save your chats, custom prompts, and characters.',
+                              )
+                            }
+                            className="px-4 py-2 min-h-[40px] rounded-xl text-xs font-semibold ios-plum-button text-white shrink-0"
+                          >
+                            Sign in with Google
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </SectionGroup>
+
+                  <SectionGroup title="Identity">
+                    <div className="px-4 py-3.5 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="settings-nickname"
+                          className="block text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]"
+                        >
+                          What should Vesper call you?
+                        </label>
+                        <span className="text-[11px] font-medium text-[#645E78] dark:text-[#9E97B5] tabular-nums">
+                          {personalization.nickname.trim().length}/20
+                        </span>
+                      </div>
+                      <input
+                        id="settings-nickname"
+                        type="text"
+                        maxLength={20}
+                        value={personalization.nickname}
+                        onChange={(e) => {
+                          const normalized = e.target.value
+                            .replace(/^\s+/, '')
+                            .replace(/\s{2,}/g, ' ')
+                            .slice(0, 20);
+                          onUpdatePersonalization({ nickname: normalized });
+                        }}
+                        onBlur={() => {
+                          const trimmed = personalization.nickname.trim();
+                          if (trimmed !== personalization.nickname) {
+                            onUpdatePersonalization({ nickname: trimmed });
+                          }
+                        }}
+                        placeholder="Your first name or nickname (optional)"
+                        className="w-full h-10 px-3.5 rounded-xl text-sm bg-white/65 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:border-[#6D28D9] focus:outline-none transition-colors"
+                      />
+                    </div>
+
+                    <div className="flex flex-col items-center text-center gap-3 px-4 py-4">
+                      <div>
+                        <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
+                          Birthday
+                        </p>
+                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
+                          So Vesper knows when to wish you
+                        </p>
+                      </div>
+                      <BirthdayControl
+                        birthday={personalization.birthday}
+                        birthYear={personalization.birthYear}
+                        lockedUntil={personalization.birthdayLockedUntil}
+                        onConfirm={(mmdd, year) =>
+                          onUpdatePersonalization({
+                            birthday: mmdd,
+                            birthYear: year,
+                            birthdayLockedUntil: Date.now() + 365 * 24 * 60 * 60 * 1000,
+                          })
+                        }
+                        onReset={() =>
+                          onUpdatePersonalization({
+                            birthday: undefined,
+                            birthYear: undefined,
+                            birthdayLockedUntil: undefined,
+                            birthdayReward: null,
+                          })
+                        }
+                      />
+                    </div>
+                  </SectionGroup>
+
+                  {isSignedIn && profile && (
+                    <SectionGroup>
+                      <SettingsNavRow
+                        icon={LogOut}
+                        label="Sign out"
+                        tone="danger"
+                        onClick={() => void onSignOut()}
+                      />
+                    </SectionGroup>
+                  )}
+                </div>
+              )}
+
+              {page === 'personalization' && (
                 <div className="space-y-5">
                   {/* Master Toggle + Presets */}
                   <div className="rounded-[24px] ios-glass-card p-4 sm:p-5 space-y-4">
                     <div className="flex items-center justify-between gap-4">
                       <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
-                            Enable Custom Prompt
-                          </p>
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${customPromptEnabled
-                              ? 'bg-[#6D28D9]/12 text-[#6D28D9] dark:bg-[#8B5CF6]/20 dark:text-[#C4B5FD]'
-                              : 'bg-black/[0.05] text-[#645E78] dark:bg-white/[0.08] dark:text-[#9E97B5]'
-                              }`}
-                          >
-                            <span
-                              className={`w-1.5 h-1.5 rounded-full ${customPromptEnabled
-                                ? 'bg-[#6D28D9] dark:bg-[#A78BFA]'
-                                : 'bg-[#645E78]/50'
-                                }`}
-                            />
-                            {customPromptEnabled ? 'Active' : 'Paused'}
-                          </span>
-                        </div>
+                        <p className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA]">
+                          Enable Custom Prompt
+                        </p>
                         <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
                           Toggle off anytime without losing your saved instructions.
                         </p>
@@ -930,11 +914,10 @@ export function SettingsView({
                         e.currentTarget.blur();
                         setEditorTarget('instructions');
                       }}
-                      className={`w-full flex items-center justify-between gap-3 px-4 py-4 min-h-[68px] text-left touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color,transform] duration-100 ${
-                        pressedEditorRow === 'instructions'
-                          ? 'bg-black/[0.06] dark:bg-white/[0.1] scale-[0.985]'
-                          : 'hover:bg-white/60 dark:hover:bg-white/[0.05]'
-                      }`}
+                      className={`w-full flex items-center justify-between gap-3 px-4 py-4 min-h-[68px] text-left touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color,transform] duration-100 ${pressedEditorRow === 'instructions'
+                        ? 'bg-black/[0.06] dark:bg-white/[0.1] scale-[0.985]'
+                        : 'hover:bg-white/60 dark:hover:bg-white/[0.05]'
+                        }`}
                     >
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
@@ -963,11 +946,10 @@ export function SettingsView({
                         e.currentTarget.blur();
                         setEditorTarget('about');
                       }}
-                      className={`w-full flex items-center justify-between gap-3 px-4 py-4 min-h-[68px] text-left touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color,transform] duration-100 ${
-                        pressedEditorRow === 'about'
-                          ? 'bg-black/[0.06] dark:bg-white/[0.1] scale-[0.985]'
-                          : 'hover:bg-white/60 dark:hover:bg-white/[0.05]'
-                      }`}
+                      className={`w-full flex items-center justify-between gap-3 px-4 py-4 min-h-[68px] text-left touch-manipulation [-webkit-tap-highlight-color:transparent] transition-[background-color,transform] duration-100 ${pressedEditorRow === 'about'
+                        ? 'bg-black/[0.06] dark:bg-white/[0.1] scale-[0.985]'
+                        : 'hover:bg-white/60 dark:hover:bg-white/[0.05]'
+                        }`}
                     >
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
@@ -988,118 +970,9 @@ export function SettingsView({
                 </div>
               )}
 
-              {page === 'personalization' && (
-                <div className="space-y-6">
-                  <SectionGroup title="Identity">
-                    <div className="px-4 py-3.5 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <label
-                          htmlFor="settings-nickname"
-                          className="block text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]"
-                        >
-                          What should Vesper call you?
-                        </label>
-                        <span className="text-[11px] font-medium text-[#645E78] dark:text-[#9E97B5] tabular-nums">
-                          {personalization.nickname.trim().length}/20
-                        </span>
-                      </div>
-                      <input
-                        id="settings-nickname"
-                        type="text"
-                        maxLength={20}
-                        value={personalization.nickname}
-                        onChange={(e) => {
-                          const normalized = e.target.value
-                            .replace(/^\s+/, '')
-                            .replace(/\s{2,}/g, ' ')
-                            .slice(0, 20);
-                          onUpdatePersonalization({ nickname: normalized });
-                        }}
-                        onBlur={() => {
-                          const trimmed = personalization.nickname.trim();
-                          if (trimmed !== personalization.nickname) {
-                            onUpdatePersonalization({ nickname: trimmed });
-                          }
-                        }}
-                        placeholder="Your first name or nickname (optional)"
-                        className="w-full h-10 px-3.5 rounded-xl text-sm bg-white/65 dark:bg-white/[0.05] border border-black/[0.07] dark:border-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:border-[#6D28D9] focus:outline-none transition-colors"
-                      />
-                    </div>
-
-                    <div className="flex flex-col items-center text-center gap-3 px-4 py-4">
-                      <div>
-                        <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                          Birthday
-                        </p>
-                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5] mt-0.5">
-                          So Vesper knows when to wish you
-                        </p>
-                      </div>
-                      <BirthdayControl
-                        birthday={personalization.birthday}
-                        birthYear={personalization.birthYear}
-                        lockedUntil={personalization.birthdayLockedUntil}
-                        onConfirm={(mmdd, year) =>
-                          onUpdatePersonalization({
-                            birthday: mmdd,
-                            birthYear: year,
-                            birthdayLockedUntil: Date.now() + 365 * 24 * 60 * 60 * 1000,
-                          })
-                        }
-                        onReset={() =>
-                          onUpdatePersonalization({
-                            birthday: undefined,
-                            birthYear: undefined,
-                            birthdayLockedUntil: undefined,
-                            birthdayReward: null,
-                          })
-                        }
-                      />
-                    </div>
-                  </SectionGroup>
-
-                  <SectionGroup title="Voice & Roleplay">
-                    <div className="py-3.5 space-y-3 sm:space-y-0 sm:flex sm:items-center sm:justify-between sm:gap-3 sm:px-4">
-                      <div className="px-4 sm:px-0">
-                        <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                          Conversation Style
-                        </p>
-                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                          How Vesper sounds in everyday chats
-                        </p>
-                      </div>
-                      <div className="overflow-x-auto vesper-scroll px-2 pb-1 sm:px-0">
-                        <div className="w-max mx-auto sm:mx-0">
-                          <IosSegmentedControl<ChatVibe>
-                            options={[
-                              { value: 'natural', label: 'Natural' },
-                              { value: 'concise', label: 'Concise' },
-                              { value: 'playful', label: 'Playful' },
-                              { value: 'thoughtful', label: 'Thoughtful' },
-                            ]}
-                            value={personalization.chatVibe}
-                            onChange={(chatVibe) => onUpdatePersonalization({ chatVibe })}
-                            layoutId="settings-chat-vibe"
-                            ariaLabel="Conversation style"
-                            size="sm"
-                          />
-                        </div>
-                      </div>
-                    </div>
-
-                    <IosToggleRow
-                      label="Rich Story Narration"
-                      description="Include italicized actions and scene atmosphere in Roleplay Theater"
-                      checked={personalization.rpRichNarration}
-                      onChange={(rpRichNarration) => onUpdatePersonalization({ rpRichNarration })}
-                    />
-                  </SectionGroup>
-                </div>
-              )}
-
               {page === 'general' && (
                 <div className="space-y-6">
-                  <SectionGroup title="Appearance & Intelligence">
+                  <SectionGroup title="Appearance">
                     <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
                       <div>
                         <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
@@ -1121,38 +994,9 @@ export function SettingsView({
                         size="sm"
                       />
                     </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5">
-                      <div>
-                        <p className="text-sm font-medium text-[#14111E] dark:text-[#F4F2FA]">
-                          Default Response Depth
-                        </p>
-                        <p className="text-xs text-[#645E78] dark:text-[#9E97B5]">
-                          How detailed replies should be when starting a new chat
-                        </p>
-                      </div>
-                      <IosSegmentedControl<ReasoningMode>
-                        options={[
-                          { value: 'instant', label: 'Quick' },
-                          { value: 'balanced', label: 'Balanced' },
-                          { value: 'deep', label: 'Deep' },
-                        ]}
-                        value={settings.defaultMode}
-                        onChange={(defaultMode) => onUpdateSettings({ defaultMode })}
-                        layoutId="settings-default-mode"
-                        ariaLabel="Default response depth"
-                        size="sm"
-                      />
-                    </div>
                   </SectionGroup>
 
                   <SectionGroup title="Chat Experience">
-                    <IosToggleRow
-                      label="Live Typing"
-                      description="Stream replies smoothly word by word as they arrive"
-                      checked={settings.streamResponses}
-                      onChange={(streamResponses) => onUpdateSettings({ streamResponses })}
-                    />
                     <IosToggleRow
                       label="Press Enter to Send"
                       description="Use Shift+Enter when you want a line break on desktop"

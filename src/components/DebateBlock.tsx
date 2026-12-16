@@ -165,7 +165,7 @@ export function DebateBlock({ debate, hasAnswer = false, onRedo, onProgress }: D
   return (
     <div
       ref={cardRef}
-      className="mb-3 rounded-[22px] ios-glass-card border border-black/[0.08] dark:border-white/[0.1] overflow-hidden shadow-[0_8px_28px_rgba(20,17,30,0.10)] dark:shadow-[0_10px_32px_rgba(0,0,0,0.45)]"
+      className="mb-3 rounded-[22px] ios-glass-card border border-black/[0.08] dark:border-white/[0.1] overflow-hidden ![box-shadow:0_8px_28px_rgba(20,17,30,0.10)] dark:![box-shadow:0_10px_32px_rgba(0,0,0,0.45)]"
     >
       {/* Inline Glued Header — stays naturally glued to card and scrolls behind app header */}
       <div
@@ -327,17 +327,31 @@ export function DebateBlock({ debate, hasAnswer = false, onRedo, onProgress }: D
               }}
               transition={VESPER_SPRING}
               style={{ pointerEvents: pillVisible ? 'auto' : 'none' }}
-              className="max-w-[min(calc(100vw-1.5rem),540px)] flex items-center gap-2.5 pl-4 pr-3 py-2 rounded-full ios-glass-composer border shadow-[0_10px_28px_rgba(20,17,30,0.14)] dark:shadow-[0_12px_34px_rgba(0,0,0,0.52)]"
+              className="relative overflow-hidden max-w-[min(calc(100vw-1.5rem),540px)] flex items-center gap-2.5 pl-4 pr-3 py-2 rounded-full ios-glass-composer ![box-shadow:0_10px_28px_rgba(20,17,30,0.14)] dark:![box-shadow:0_12px_34px_rgba(0,0,0,0.52)]"
               title="Minimize debate"
             >
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 220 44"
+                preserveAspectRatio="none"
+                className="pointer-events-none absolute inset-0 w-full h-full z-20"
+              >
+                <circle cx="18" cy="12" r="1.1" fill="#A78BFA" className="vesper-star" style={{ animationDelay: '0s' }} />
+                <circle cx="46" cy="30" r="0.9" fill="#DDD6FE" className="vesper-star" style={{ animationDelay: '0.5s' }} />
+                <circle cx="78" cy="10" r="1.2" fill="#7DD3FC" className="vesper-star" style={{ animationDelay: '1.1s' }} />
+                <circle cx="110" cy="32" r="1" fill="#C4B5FD" className="vesper-star" style={{ animationDelay: '1.6s' }} />
+                <circle cx="144" cy="11" r="1.15" fill="#93C5FD" className="vesper-star" style={{ animationDelay: '0.8s' }} />
+                <circle cx="176" cy="28" r="0.95" fill="#DDD6FE" className="vesper-star" style={{ animationDelay: '2.1s' }} />
+                <circle cx="202" cy="14" r="1.1" fill="#A78BFA" className="vesper-star" style={{ animationDelay: '1.4s' }} />
+              </svg>
               {isLive && (
-                <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                <span className="relative z-10 w-2 h-2 rounded-full bg-rose-500 animate-pulse shrink-0" />
               )}
-              <span className="text-[13px] font-medium text-[#14111E] dark:text-[#F4F2FA] truncate">
+              <span className="relative z-10 text-[13px] font-medium text-[#14111E] dark:text-[#F4F2FA] truncate">
                 {debate.statusText || 'Debate Mode'}
               </span>
               <ChevronDown
-                className="w-4 h-4 rotate-180 text-[#645E78] dark:text-[#A39CB9] shrink-0"
+                className="relative z-10 w-4 h-4 rotate-180 text-[#645E78] dark:text-[#A39CB9] shrink-0"
                 aria-hidden="true"
               />
             </motion.button>

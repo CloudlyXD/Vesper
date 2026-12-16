@@ -43,3 +43,19 @@ test('parseInlineTokens extracts bold, italic, and inline code', () => {
     { type: 'text', value: ' cleanly.' },
   ]);
 });
+
+test('parseInlineTokens handles nested bold+italic, triple asterisks, and links', () => {
+  assert.deepEqual(parseInlineTokens('***Both*** and **Bold *italic* text** and *Italic **bold** text*'), [
+    { type: 'bold_italic', value: 'Both' },
+    { type: 'text', value: ' and ' },
+    { type: 'bold', value: 'Bold *italic* text' },
+    { type: 'text', value: ' and ' },
+    { type: 'italic', value: 'Italic **bold** text' },
+  ]);
+
+  assert.deepEqual(parseInlineTokens('See [Vesper](https://vesper.ai) now.'), [
+    { type: 'text', value: 'See ' },
+    { type: 'link', label: 'Vesper', url: 'https://vesper.ai' },
+    { type: 'text', value: ' now.' },
+  ]);
+});

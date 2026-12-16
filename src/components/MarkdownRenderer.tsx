@@ -2,23 +2,46 @@ import { memo, useMemo, useState, Fragment } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { parseInlineTokens, parseMarkdownBlocks } from '../utils/markdown';
 
-function InlineContent({ text }: { text: string }) {
+function InlineContent({ text, depth = 0 }: { text: string; depth?: number }) {
   const tokens = parseInlineTokens(text);
+  const renderNested = (val: string) =>
+    depth < 3 ? <InlineContent text={val} depth={depth + 1} /> : val;
+
   return (
     <>
       {tokens.map((token, idx) => {
+        if (token.type === 'bold_italic') {
+          return (
+            <strong key={idx} className="font-semibold italic text-[#14111E] dark:text-white">
+              {renderNested(token.value)}
+            </strong>
+          );
+        }
         if (token.type === 'bold') {
           return (
             <strong key={idx} className="font-semibold text-[#14111E] dark:text-white">
-              {token.value}
+              {renderNested(token.value)}
             </strong>
           );
         }
         if (token.type === 'italic') {
           return (
             <em key={idx} className="italic">
-              {token.value}
+              {renderNested(token.value)}
             </em>
+          );
+        }
+        if (token.type === 'link') {
+          return (
+            <a
+              key={idx}
+              href={token.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[#6D28D9] dark:text-[#A78BFA] underline decoration-[#6D28D9]/35 dark:decoration-[#A78BFA]/35 underline-offset-2 hover:decoration-[#6D28D9] dark:hover:decoration-[#A78BFA] transition-colors"
+            >
+              {renderNested(token.label)}
+            </a>
           );
         }
         if (token.type === 'code') {
