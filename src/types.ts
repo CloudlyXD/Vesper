@@ -1,5 +1,7 @@
 export type ReasoningMode = 'instant' | 'balanced' | 'deep';
 
+export type EffortLevel = 'low' | 'medium' | 'high' | 'extra' | 'max';
+
 export type TabId = 'chat' | 'roleplay' | 'billing' | 'settings';
 
 export type SettingsPage = 'root' | 'account' | 'personalization' | 'general' | 'data';
@@ -197,6 +199,7 @@ export type ThemePreference = 'light' | 'dark';
 export interface AppSettings {
   theme: ThemePreference;
   defaultMode: ReasoningMode;
+  effortLevel?: EffortLevel;
   streamResponses: boolean;
   compactDensity: boolean;
   enterToSend: boolean;

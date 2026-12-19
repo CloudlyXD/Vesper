@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { motion, useMotionValue, useSpring, useTransform } from 'motion/react';
 import {
   VESPER_BOUNCE_SPRING,
@@ -12,6 +12,7 @@ import {
   Lock,
   Play,
   Plus,
+  RotateCcw,
   Search,
   Trash2,
   UserPlus,
@@ -31,7 +32,7 @@ interface RoleplayViewProps {
   rpThreads: ChatThread[];
   activeRpThread: ChatThread | null;
   planId: PlanId;
-  onStartStory: (story: RoleplayStory) => void;
+  onStartStory: (story: RoleplayStory, reset?: boolean) => void;
   onResumeRpThread: (threadId: string) => void;
   onDeleteRpThread: (threadId: string) => void;
   onExitRpThread: () => void;
@@ -244,59 +245,7 @@ export function RoleplayView({
   const [featuredIdx, setFeaturedIdx] = useState(0);
   const [selectedStory, setSelectedStory] = useState<RoleplayStory | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
-  const [rpBarVisible, setRpBarVisible] = useState(true);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const lastRpScrollTopRef = useRef(0);
-  const rpHideTimerRef = useRef<number | null>(null);
-  const suppressWakeUntilRef = useRef(0);
-
-  const scheduleRpBarHide = useCallback(() => {
-    if (rpHideTimerRef.current !== null) {
-      window.clearTimeout(rpHideTimerRef.current);
-    }
-    rpHideTimerRef.current = window.setTimeout(() => {
-      setRpBarVisible(false);
-    }, 2200);
-  }, []);
-
-  const wakeRpBar = useCallback(() => {
-    if (Date.now() < suppressWakeUntilRef.current) return;
-    setRpBarVisible(true);
-    scheduleRpBarHide();
-  }, [scheduleRpBarHide]);
-
-  useEffect(() => {
-    if (!activeRpThread?.id) return;
-    lastRpScrollTopRef.current = 0;
-    suppressWakeUntilRef.current = 0;
-    wakeRpBar();
-    return () => {
-      if (rpHideTimerRef.current !== null) {
-        window.clearTimeout(rpHideTimerRef.current);
-      }
-    };
-  }, [activeRpThread?.id, wakeRpBar]);
-
-  const handleRpChatScrollCapture = (e: React.UIEvent<HTMLDivElement>) => {
-    const target = e.target as HTMLElement | null;
-    if (!target || typeof target.scrollTop !== 'number') return;
-    const st = target.scrollTop;
-    const prev = lastRpScrollTopRef.current;
-    if (st <= 24) {
-      suppressWakeUntilRef.current = 0;
-      wakeRpBar();
-    } else if (st > prev + 4 && st > 36) {
-      suppressWakeUntilRef.current = Date.now() + 450;
-      if (rpHideTimerRef.current !== null) {
-        window.clearTimeout(rpHideTimerRef.current);
-      }
-      setRpBarVisible(false);
-    } else if (st < prev - 8) {
-      suppressWakeUntilRef.current = 0;
-      wakeRpBar();
-    }
-    lastRpScrollTopRef.current = st;
-  };
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
@@ -366,11 +315,7 @@ export function RoleplayView({
 
   const toggleTrope = (trope: string) => {
     setSelectedTropes((prev) =>
-      prev.includes(trope)
-        ? prev.filter((t) => t !== trope)
-        : prev.length < 4
-          ? [...prev, trope]
-          : prev,
+      prev.includes(trope) ? prev.filter((t) => t !== trope) : [...prev, trope],
     );
   };
 
@@ -382,10 +327,6 @@ export function RoleplayView({
     );
     if (alreadyExists) {
       setCustomTrope('');
-      return;
-    }
-    if (selectedTropes.length >= 4) {
-      setFormError('You can pick up to 4 tropes — tap a selected trope to swap it.');
       return;
     }
     setFormError(null);
@@ -454,49 +395,16 @@ export function RoleplayView({
 
   if (activeRpThread) {
     return (
-      <div
-        className="relative h-full min-h-0"
-        onPointerMove={(e) => {
-          if (e.pointerType === 'mouse') wakeRpBar();
-        }}
-        onTouchStart={wakeRpBar}
-      >
-        {/* Floating glass Back to Theater + Story Title pills (fade out on scroll down, reappear on scroll up) */}
-        <div className="pointer-events-none bg-transparent border-0 shadow-none absolute top-[66px] md:top-[74px] inset-x-3 sm:inset-x-6 lg:inset-x-10 z-20 flex items-center justify-between gap-2.5">
-          <button
-            type="button"
-            onClick={onExitRpThread}
-            tabIndex={rpBarVisible ? 0 : -1}
-            className={`inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[36px] rounded-2xl text-xs font-medium ios-glass border text-[#14111E] dark:text-[#F4F2FA] transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform] active:scale-[0.97] shrink-0 ${rpBarVisible
-              ? 'pointer-events-auto opacity-100 translate-y-0'
-              : 'pointer-events-none opacity-0 -translate-y-2'
-              }`}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Back to Theater</span>
-          </button>
-
-          <span
-            className={`px-3.5 py-2 min-h-[36px] inline-flex items-center rounded-2xl text-xs font-medium ios-glass border text-[#14111E] dark:text-[#F4F2FA] transition-[opacity,transform] duration-150 ease-out will-change-[opacity,transform] truncate max-w-[54vw] sm:max-w-xs ${rpBarVisible
-              ? 'pointer-events-auto opacity-100 translate-y-0'
-              : 'pointer-events-none opacity-0 -translate-y-2'
-              }`}
-          >
-            <span className="truncate">{activeRpThread.title}</span>
-          </span>
-        </div>
-
-        <div
-          onScrollCapture={handleRpChatScrollCapture}
-          className="h-full min-h-0"
-        >
-          {renderRpChat(activeRpThread)}
-        </div>
+      <div className="relative h-full min-h-0">
+        {renderRpChat(activeRpThread)}
       </div>
     );
   }
 
   if (selectedStory) {
+    const existingRpThread = rpThreads.find(
+      (t) => (t.storyId ?? t.wrapId) === selectedStory.id,
+    );
     return (
       <div
         ref={scrollRef}
@@ -511,7 +419,7 @@ export function RoleplayView({
               whileTap={{ scale: 0.94 }}
               transition={VESPER_BOUNCE_SPRING}
               onClick={() => setSelectedStory(null)}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card border border-black/[0.07] dark:border-white/[0.12] ![box-shadow:0_4px_14px_rgba(24,12,60,0.06)] dark:![box-shadow:0_4px_16px_rgba(0,0,0,0.34)] text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Back to Stories</span>
@@ -574,15 +482,25 @@ export function RoleplayView({
                 {selectedStory.premise}
               </p>
 
-              <div className="pt-1">
+              <div className="pt-1 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => onStartStory(selectedStory)}
                   className="inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] rounded-2xl text-sm font-semibold bg-white text-[#14111E] hover:bg-white/90 transition-all active:scale-[0.98]"
                 >
                   <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                  <span>Enter Story</span>
+                  <span>{existingRpThread ? 'Resume Story' : 'Enter Story'}</span>
                 </button>
+                {existingRpThread && (
+                  <button
+                    type="button"
+                    onClick={() => onStartStory(selectedStory, true)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] rounded-2xl text-sm font-medium bg-black/30 hover:bg-black/45 text-white border border-white/20 backdrop-blur-sm transition-all active:scale-[0.98]"
+                  >
+                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                    <span>Reset RP</span>
+                  </button>
+                )}
               </div>
             </div>
           </section>
@@ -626,15 +544,25 @@ export function RoleplayView({
 
               <MarkdownRenderer content={selectedStory.openingScene} />
 
-              <div className="pt-2">
+              <div className="pt-2 flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => onStartStory(selectedStory)}
-                  className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-2xl text-sm font-semibold ios-plum-button text-white transition-all active:scale-[0.98]"
+                  className="flex-1 inline-flex items-center justify-center gap-2 px-5 py-3 min-h-[46px] rounded-2xl text-sm font-semibold ios-plum-button text-white transition-all active:scale-[0.98]"
                 >
                   <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                  <span>Reply &amp; Begin Story</span>
+                  <span>{existingRpThread ? 'Resume Story' : 'Reply & Begin Story'}</span>
                 </button>
+                {existingRpThread && (
+                  <button
+                    type="button"
+                    onClick={() => onStartStory(selectedStory, true)}
+                    className="inline-flex items-center justify-center gap-2 px-4 py-3 min-h-[46px] rounded-2xl text-sm font-medium bg-black/[0.05] dark:bg-white/[0.08] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.12] transition-all active:scale-[0.98]"
+                  >
+                    <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                    <span>Reset RP</span>
+                  </button>
+                )}
               </div>
             </section>
           </div>
@@ -678,7 +606,7 @@ export function RoleplayView({
                 setCreateOpen(false);
                 setFormError(null);
               }}
-              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-2xl text-xs sm:text-sm font-medium ios-glass-card border border-black/[0.07] dark:border-white/[0.12] ![box-shadow:0_4px_14px_rgba(24,12,60,0.06)] dark:![box-shadow:0_4px_16px_rgba(0,0,0,0.34)] text-[#14111E] dark:text-[#F4F2FA] hover:bg-white/85 dark:hover:bg-white/[0.08]"
             >
               <ArrowLeft className="w-4 h-4" aria-hidden="true" />
               <span>Back to Stories</span>
@@ -811,13 +739,8 @@ export function RoleplayView({
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="block text-xs font-medium text-[#4A4361] dark:text-[#C5BEDB]">
-                    Tropes ({selectedTropes.length}/4)
+                    Tropes ({selectedTropes.length} selected)
                   </span>
-                  {selectedTropes.length >= 4 && (
-                    <span className="text-[11px] text-[#645E78] dark:text-[#9E97B5]">
-                      Tap any selected trope to remove
-                    </span>
-                  )}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {[
@@ -1132,7 +1055,7 @@ export function RoleplayView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search stories, tropes, characters"
-              className="w-full h-10 pl-9 pr-3.5 rounded-2xl text-xs bg-white/80 dark:bg-white/[0.06] border border-black/[0.06] dark:border-white/[0.08] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none focus:ring-2 focus:ring-[#6D28D9]/30"
+              className="w-full h-10 pl-9 pr-3.5 rounded-2xl text-xs bg-white/85 dark:bg-[#191529]/90 border border-black/[0.08] dark:border-white/[0.12] text-[#14111E] dark:text-[#F4F2FA] placeholder:text-[#645E78] dark:placeholder:text-[#9E97B5] focus:outline-none focus:bg-white dark:focus:bg-[#1F1A33] focus:border-[#6D28D9] dark:focus:border-[#8B5CF6] focus:ring-2 focus:ring-[#6D28D9]/25 transition-colors"
             />
           </label>
         </div>
@@ -1156,8 +1079,6 @@ export function RoleplayView({
                       (s) => s.id === (rp.storyId ?? rp.wrapId),
                     );
                     const lastMsg = rp.messages[rp.messages.length - 1];
-                    const msgCount =
-                      rp.messages.length > 0 ? rp.messages.length : (rp.messageCount ?? 0);
                     return (
                       <div
                         key={rp.id}
@@ -1175,9 +1096,6 @@ export function RoleplayView({
                             <div className="flex items-center justify-between gap-2 pr-9">
                               <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold uppercase tracking-wide bg-black/35 text-white/95 border border-white/15">
                                 {story?.genre ?? 'Story'}
-                              </span>
-                              <span className="text-[10px] font-medium text-white/80 tabular-nums">
-                                {msgCount} msg
                               </span>
                             </div>
                             <div className="flex items-end justify-between gap-2">

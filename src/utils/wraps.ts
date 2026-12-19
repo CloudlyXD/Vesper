@@ -75,6 +75,7 @@ export const DEFAULT_STUDIO_TEMPLATES: StudioTemplate[] = [
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: 'light',
   defaultMode: 'balanced',
+  effortLevel: 'medium',
   streamResponses: true,
   compactDensity: false,
   enterToSend: true,
@@ -243,11 +244,11 @@ export function formatLatency(ms?: number): string {
 export function getModeLabel(mode: ReasoningMode): string {
   switch (mode) {
     case 'instant':
-      return 'Quick';
+      return 'Low';
     case 'deep':
-      return 'Deep';
+      return 'High';
     case 'balanced':
     default:
-      return 'Balanced';
+      return 'Medium';
   }
 }

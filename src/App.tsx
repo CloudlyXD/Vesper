@@ -17,6 +17,7 @@ import type {
   BirthdayReward,
   ChatMessage,
   ChatThread,
+  EffortLevel,
   MessageAttachment,
   PersonalizationPrefs,
   PlanId,
@@ -578,7 +579,14 @@ export default function App() {
         const account = await ensureUserAccount(user);
         if (cancelled) return;
         setProfile(account.profile);
-        setSettings(account.settings);
+        setSettings((prev) => ({
+          ...account.settings,
+          ...(account.settings.effortLevel
+            ? {}
+            : prev.effortLevel
+              ? { effortLevel: prev.effortLevel }
+              : {}),
+        }));
 
         const cloudInvoices = await fetchUserInvoices(user.uid);
         if (cancelled) return;
@@ -590,7 +598,14 @@ export default function App() {
             (next) => {
               if (cancelled) return;
               setProfile(next.profile);
-              setSettings(next.settings);
+              setSettings((prev) => ({
+                ...next.settings,
+                ...(next.settings.effortLevel
+                  ? {}
+                  : prev.effortLevel
+                    ? { effortLevel: prev.effortLevel }
+                    : {}),
+              }));
             },
             (err) => console.error('Account sync error:', err),
           ),
@@ -926,6 +941,11 @@ export default function App() {
     }
   };
 
+  const handleChangeEffort = (effortLevel: EffortLevel, mode: ReasoningMode) => {
+    handleUpdateSettings({ effortLevel, defaultMode: mode });
+    handleChangeThreadMode(mode);
+  };
+
   const commitCloudExchange = async (params: {
     threadSnapshot: ChatThread;
     userMsg?: ChatMessage;
@@ -988,6 +1008,9 @@ export default function App() {
       }));
 
     try {
+      const story = allStories.find(
+        (s) => s.id === (threadWithUser.storyId ?? threadWithUser.wrapId),
+      );
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: {
@@ -999,14 +1022,10 @@ export default function App() {
         signal: controller.signal,
         body: JSON.stringify({
           messages: payloadMessages,
-          systemInstruction: (() => {
-            const story = allStories.find(
-              (s) => s.id === (threadWithUser.storyId ?? threadWithUser.wrapId),
-            );
-            return story
-              ? buildRoleplayInstruction(story, personalization)
-              : buildGeneralChatInstruction(personalization);
-          })(),
+          generalChat: !story,
+          systemInstruction: story
+            ? buildRoleplayInstruction(story, personalization)
+            : buildGeneralChatInstruction(personalization),
           mode: threadWithUser.mode,
           stream: settings.streamResponses,
           webSearch: Boolean(webSearch),
@@ -1833,8 +1852,39 @@ export default function App() {
     );
   };
 
-  const handleStartRoleplayStory = (story: RoleplayStory) => {
+  const handleStartRoleplayStory = (story: RoleplayStory, reset = false) => {
     userInteractedThreadRef.current = true;
+    if (!reset) {
+      const existing = rpThreads.find((t) => (t.storyId ?? t.wrapId) === story.id);
+      if (existing) {
+        setActiveRpThreadId(existing.id);
+        setActiveTab('roleplay');
+        return;
+      }
+    } else {
+      const oldRpIds = rpThreads
+        .filter((t) => (t.storyId ?? t.wrapId) === story.id)
+        .map((t) => t.id);
+      for (const oldId of oldRpIds) {
+        if (user && syncedThreadIdsRef.current.has(oldId)) {
+          syncedThreadIdsRef.current.delete(oldId);
+          void deleteCloudThread(user.uid, oldId);
+        }
+        if (user) {
+          void getIdToken().then((token) => {
+            if (!token) return;
+            void fetch(`/api/threads/${encodeURIComponent(oldId)}`, {
+              method: 'DELETE',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'X-Guest-Fingerprint': getBrowserFingerprint(),
+              },
+            }).catch(() => { });
+          });
+        }
+      }
+    }
+
     const now = Date.now();
     const safeMode: ReasoningMode = canUseReasoningMode(activePlanId, settings.defaultMode)
       ? settings.defaultMode
@@ -1861,9 +1911,12 @@ export default function App() {
     };
     setThreads((prev) => [
       rpThread,
-      ...prev.filter(
-        (t) => isRoleplayThread(t) || t.messages.length > 0 || (t.messageCount ?? 0) > 0,
-      ),
+      ...prev.filter((t) => {
+        if (reset && isRoleplayThread(t) && (t.storyId ?? t.wrapId) === story.id) {
+          return false;
+        }
+        return isRoleplayThread(t) || t.messages.length > 0 || (t.messageCount ?? 0) > 0;
+      }),
     ]);
     setActiveRpThreadId(rpThread.id);
     setActiveTab('roleplay');
@@ -2227,6 +2280,21 @@ export default function App() {
                 <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
                 <span>Back to Settings</span>
               </motion.button>
+            ) : activeTab === 'roleplay' && rpAgeVerified && activeRpThread ? (
+              <motion.button
+                type="button"
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.94 }}
+                transition={VESPER_BOUNCE_SPRING}
+                onClick={() => {
+                  setMobileDrawerOpen(false);
+                  setActiveRpThreadId(null);
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                <span>Back to Roleplay</span>
+              </motion.button>
             ) : activeTab === 'settings' ||
               (HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') ? (
               <motion.button
@@ -2355,6 +2423,7 @@ export default function App() {
                   onEditMessage={handleEditMessage}
                   onSwitchBranch={handleSwitchBranch}
                   onChangeMode={handleChangeThreadMode}
+                  onChangeEffort={handleChangeEffort}
                 />
               </motion.div>
             )}
@@ -2407,12 +2476,14 @@ export default function App() {
                         onRequireSignIn={openSignInPrompt}
                         onOpenBilling={() => setActiveTab('billing')}
                         onOpenRoleplay={() => setActiveRpThreadId(null)}
+                        onResetRoleplay={story ? () => handleStartRoleplayStory(story, true) : undefined}
                         onSendMessage={handleSendMessage}
                         onStopStreaming={handleStopStreaming}
                         onRegenerateLast={handleRegenerateLast}
                         onEditMessage={handleEditMessage}
                         onSwitchBranch={handleSwitchBranch}
                         onChangeMode={handleChangeThreadMode}
+                        onChangeEffort={handleChangeEffort}
                       />
                     );
                   }}

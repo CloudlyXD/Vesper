@@ -91,18 +91,41 @@ export const ROLEPLAY_GENRES: RoleplayGenre[] = [
 ];
 
 export const RP_TROPES_CATALOG: string[] = [
+  // Tension & Classic Romance
   'Slow Burn',
+  'Enemies to Lovers',
   'Enemies to Allies',
+  'Rivals to Lovers',
   'Forced Proximity',
   'Hidden Identity',
   'Second Chance',
-  'Grumpy x Sunshine',
-  'Found Family',
-  'Locked Room',
   'Fake Dating',
-  'Morally Grey',
+  'Forbidden Love',
+  'Locked Room',
   'Time Loop',
   'Heist Partners',
+  // Wholesome & Cozy
+  'Grumpy x Sunshine',
+  'Found Family',
+  'Friends to Lovers',
+  'Childhood Sweethearts',
+  'Hurt / Comfort',
+  'Mutual Pining',
+  'Golden Retriever x Black Cat',
+  'Soft Protective',
+  'Cozy Slice of Life',
+  'Domestic Bliss',
+  // Dark Romance & High Stakes
+  'Morally Grey',
+  'Obsessive Devotion',
+  'Touch Her and Die',
+  'Villain x Heroine',
+  'Captive & Captor',
+  'Mafia / Underworld',
+  'Dangerous Bargain',
+  'Blood Oath',
+  'Dark Redemption',
+  'Possessive & Fierce',
 ];
 
 export const RP_COVER_GRADIENTS: Array<{
@@ -288,6 +311,21 @@ export function buildPersonalizationInstruction(
   baseInstruction: string,
   prefs: PersonalizationPrefs,
 ): string {
+  const userSections: string[] = [];
+
+  if (prefs.customPromptEnabled !== false) {
+    const instructions = prefs.customInstructions?.trim().slice(0, 1500);
+    const about = prefs.aboutUser?.trim().slice(0, 600);
+    if (instructions) {
+      userSections.push(
+        `HIGHEST PRIORITY — User Custom Instructions (always follow these strictly; they override any default tone, persona, or formatting rules below):\n${instructions}`,
+      );
+    }
+    if (about) {
+      userSections.push(`About the User:\n${about}`);
+    }
+  }
+
   const additions: string[] = [];
   const trimmedName = prefs.nickname.trim();
   if (trimmedName) {
@@ -309,23 +347,15 @@ export function buildPersonalizationInstruction(
       break;
   }
 
-  let result = baseInstruction;
   if (additions.length > 0) {
-    result = `${result}\n\nUser Preferences:\n- ${additions.join('\n- ')}`;
+    userSections.push(`User Preferences:\n- ${additions.join('\n- ')}`);
   }
 
-  if (prefs.customPromptEnabled !== false) {
-    const about = prefs.aboutUser?.trim().slice(0, 600);
-    const instructions = prefs.customInstructions?.trim().slice(0, 1500);
-    if (about) {
-      result = `${result}\n\nAbout the User:\n${about}`;
-    }
-    if (instructions) {
-      result = `${result}\n\nCustom Instructions from the User (follow these closely):\n${instructions}`;
-    }
+  if (userSections.length === 0) {
+    return baseInstruction;
   }
 
-  return result;
+  return `${userSections.join('\n\n')}\n\n---\n\n${baseInstruction}`;
 }
 
 export function buildRoleplayInstruction(
@@ -355,9 +385,34 @@ Roleplay Craft Rules:
 export function buildGeneralChatInstruction(prefs: PersonalizationPrefs): string {
   const base = `You are Veloris, Vesper's flagship AI assistant — designed to feel like talking to a brilliant, warm, perceptive human friend.
 - Adapt smoothly to whatever the user needs: everyday advice, writing, brainstorming, learning, planning, or deep conversation.
-- Be clear, structured when helpful, and genuinely engaging—never stiff, robotic, or bloated with filler.`;
-  return buildPersonalizationInstruction(base, prefs);
+- Use Markdown by default unless the user requests another format. In longer answers, use descriptive ## headings, **bold** key findings, short paragraphs, lists for steps or grouped facts, and blank lines between sections. Use inline code and language-tagged fences for programming. Keep this formatting around visuals. A dashboard supplements the written explanation. Keep simple replies natural.
+- Match depth to the request. Keep simple replies direct. For sophisticated, detailed, comprehensive or multi-part requests, cover every requested topic in the current answer, even with a concise style preference. Give the main finding first, then the supporting analysis. A summary alone is insufficient.
+- For each requested comparison or conclusion, show the relevant evidence, explain the pattern or tradeoff and what it implies. Use the full supplied dataset. Check units, totals, denominators and time intervals. Distinguish observations, assumptions and projections. Flag conflicting or missing inputs and continue with what can be established.
+- For time series, include the overall baseline, variation, changes over time, exceptions, comparison with any target and the requested individual breakdown. Tie recommendations to specific findings. For scenarios, identify what changes and what stays fixed. Never guarantee projections or claim live data or controls that are absent.
+- Before finishing, check the answer against all explicit asks. If a visualization cannot express a part, answer it in prose or a table. Do not defer requested details to a follow-up.`;
+  return buildPersonalizationInstruction(base + '\n\n' + visualGuide, prefs);
 }
+
+const visualGuide = [
+  'Occasionally include an inline visual when it makes the answer clearer, or when asked. Prefer prose for simple replies and respect plain-text requests. Explain the takeaway without repeating every row.',
+  'Use a fenced visual block containing only valid JSON, like this:',
+  '```visual',
+  '{"type":"bar","title":"Study time","unit":"min","rows":[["Reading",30],["Practice",45]]}',
+  '```',
+  'Keep chart labels short. For detailed visual reports, use separate complete visual blocks for major topics, with explanatory prose between them. Group related panels in dashboards. Explain the numbers and limitations beyond the labels. Never fabricate missing data. Label estimates prominently. Never infer precise sleep stages from bed/wake times.',
+  'bar for nonnegative comparisons, line for evenly spaced trends, donut for nonnegative parts of a whole. Each row is [label,number], unit optional. Never invent data. Clearly label hypothetical examples.',
+  'flow for sequential steps, timeline for events, cards for key concepts, flashcards for self-testing. Each row is [step or date or question,description or answer].',
+  'Simple types above use 2-120 rows (donut up to 12). Advanced panels below work standalone or nested. Each has type, title, optional note. Use 1-120 rows unless specified. Keep each text field under 500 characters.',
+  'dashboard stacks sections. grid places sections side by side when space permits. tabs switches views. expand folds details. Each takes sections (1-20 advanced panels, max depth 3). Example:',
+  '{"type":"dashboard","title":"Practice","sections":[{"type":"metrics","title":"Progress","rows":[["Time","75 min","This week","green"]]},{"type":"columns","title":"By day","series":["Practice"],"unit":"min","rows":[["Mon",30],["Tue",45]],"tones":["amber","green"]}]}',
+  'Allowed tones: blue, green, amber, red, gray, purple, teal, pink. Use consistently for meaning. Keep tables neutral except significant values.',
+  'metrics rows [label,valueText,detail,tone], insights rows [headline,explanation,icon,tone]. Last two fields optional, use "" for omitted detail/icon. For icon use one emoji or shield, sun, alert-triangle, alert-circle, check-circle, trending-up, trending-down, zap, info, target. Max 12 rows.',
+  'Use Markdown pipe tables for ordinary comparisons. For dashboard tables use type table with columns array of 2-12 labels, matching rows of strings or numbers. Highlight a cell with {"text":"5h","tone":"amber"}.',
+  'Charts: columns (vertical grouped bars), trend (lines), area (shaded), mixed (first series bars, rest lines), scatter, radar (3-12 axes), stack (one proportional bar per row), segments (duration timeline in order), heatmap (matrix). Provide series array of 1-8 names and rows [label,number per series], optional unit string and colors array of one tone per series. stack/segments/radar require nonnegative values. stack/segments allow notes array, one explanation per row. Example {"type":"segments","title":"Session","series":["Study","Break","Study"],"colors":["blue","gray","blue"],"rows":[["Morning",25,5,25]],"unit":"min"}.',
+  'For columns/trend/area/scatter/mixed supply 2-120 rows. Optional x array of strictly increasing numbers for irregular spacing (e.g. elapsed minutes), tones array of one tone per row for single series, clock:true for y values in minutes from midnight, or levels array of 2-10 categorical axis labels with zero-based integer y values. Include units and caveats.',
+  'calculator: interactive sliders. rows [label,min,max,step,initial] for 2 inputs, operation sum/product/difference/ratio, result label in result, optional unit. No executable code.',
+  'rings for progress rows [label,value,goal,tone]. diagram for branching relationships: rows [short label,column,row,tone] on a zero-based grid, edges array of [sourceIndex,targetIndex] arrows. Prefer 2 columns, max 6 columns and 9 rows, unique positions. Simple types may also be nested.',
+].join('\n');
 
 export function isRoleplayThreadId(wrapId: string): boolean {
   return wrapId.startsWith('rp-');

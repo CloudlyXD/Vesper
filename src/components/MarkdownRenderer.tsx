@@ -1,6 +1,30 @@
 import { memo, useMemo, useState, Fragment } from 'react';
 import { Check, Copy } from 'lucide-react';
+import katex from 'katex';
+import 'katex/contrib/mhchem';
 import { parseInlineTokens, parseMarkdownBlocks } from '../utils/markdown';
+import { InlineVisual, looksLikeVisual, parseVisual, VisualFallback } from './genui/InlineVisual';
+
+const Formula = memo(function Formula({tex, display}: {tex: string; display: boolean}) {
+  if (tex.length > 8192) return <span>{tex}</span>;
+  // Keep short scientific labels in the surrounding prose font and weight.
+  if (!display) {
+    const label = /^(?:([A-Z]{1,12})|\\(?:mathrm|text)\{([A-Z]{1,12})\})_(?:([0-9])|\{([0-9]{1,4})\})$/.exec(tex);
+    if (label) {
+      return <span className="whitespace-nowrap">{label[1] ?? label[2]}<sub className="text-[72%] leading-none">{label[3] ?? label[4]}</sub></span>;
+    }
+  }
+  try {
+    const html = katex.renderToString(tex, {
+      displayMode: display, trust: false, throwOnError: true,
+      maxExpand: 500, maxSize: 12, strict: 'ignore',
+    });
+    return <span className={display ? 'block max-w-full overflow-x-auto py-1' : 'inline [&_.katex]:text-[1em]'}
+      dangerouslySetInnerHTML={{__html:html}}/>;
+  } catch {
+    return <span className="break-words">{tex}</span>;
+  }
+});
 
 function InlineContent({ text, depth = 0 }: { text: string; depth?: number }) {
   const tokens = parseInlineTokens(text);
@@ -10,6 +34,9 @@ function InlineContent({ text, depth = 0 }: { text: string; depth?: number }) {
   return (
     <>
       {tokens.map((token, idx) => {
+        if (token.type === 'math') {
+          return <Formula key={idx} tex={token.value} display={token.display}/>;
+        }
         if (token.type === 'bold_italic') {
           return (
             <strong key={idx} className="font-semibold italic text-[#14111E] dark:text-white">
@@ -108,9 +135,11 @@ function CodeCard({ language, code }: { language: string; code: string }) {
 export const MarkdownRenderer = memo(function MarkdownRenderer({
   content,
   compact = false,
+  streaming = false,
 }: {
   content: string;
   compact?: boolean;
+  streaming?: boolean;
 }) {
   const blocks = useMemo(() => parseMarkdownBlocks(content), [content]);
 
@@ -123,6 +152,22 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
       }
     >
       {blocks.map((block, index) => {
+        if (block.type === 'math') return <Formula key={index} tex={block.text} display/>;
+        if (block.type === 'table') {
+          return <div key={index} className="max-w-full overflow-x-auto" tabIndex={0}>
+            <table className="w-full border-collapse text-sm tabular-nums">
+              <thead><tr>{block.headers.map((cell,j) =>
+                <th key={j} scope="col" style={{textAlign:block.align[j]}} className="min-w-20 py-2 pr-4 font-semibold">
+                  <InlineContent text={cell}/>
+                </th>)}</tr></thead>
+              <tbody>{block.rows.map((row,i) =>
+                <tr key={i} className="border-t border-current/15">{row.map((cell,j) =>
+                  <td key={j} style={{textAlign:block.align[j]}} className="py-2 pr-4 align-top">
+                    <InlineContent text={cell}/>
+                  </td>)}</tr>)}</tbody>
+            </table>
+          </div>;
+        }
         if (block.type === 'heading') {
           if (block.level === 1) {
             return (
@@ -154,6 +199,19 @@ export const MarkdownRenderer = memo(function MarkdownRenderer({
           );
         }
 
+        if (block.type === 'code' || block.type === 'paragraph') {
+          const language = block.type === 'code' ? block.language.toLowerCase() : 'text';
+          const source = block.type === 'code' ? block.code : block.text;
+          const marked = /^(visual|visualization|visual-json|json visual|visual json|genui|dashboard)$/.test(language);
+          if (marked || (['json','text','jsonc'].includes(language) && looksLikeVisual(source))) {
+            if (streaming && index === blocks.length - 1 && !content.trimEnd().endsWith('```')) {
+              return <p key={index} role="status" className="text-sm opacity-70 motion-safe:animate-pulse">Building visual…</p>;
+            }
+            const visual = parseVisual(source);
+            if (visual) return <InlineVisual key={index} visual={visual} />;
+            if (marked) return <VisualFallback key={index} source={source}/>;
+          }
+        }
         if (block.type === 'code') {
           return <CodeCard key={index} language={block.language} code={block.code} />;
         }

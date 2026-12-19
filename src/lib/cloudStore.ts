@@ -22,6 +22,7 @@ import type {
   BillingInvoice,
   ChatMessage,
   ChatThread,
+  EffortLevel,
   PlanId,
   ReasoningMode,
   UserProfile,
@@ -63,6 +64,7 @@ export async function ensureUserAccount(user: User): Promise<{
       const settings: AppSettings = {
         theme: data.theme === 'dark' ? 'dark' : 'light',
         defaultMode: (data.defaultMode as ReasoningMode) ?? 'balanced',
+        ...(data.effortLevel ? { effortLevel: data.effortLevel as EffortLevel } : {}),
         streamResponses: Boolean(data.streamResponses ?? true),
         enterToSend: Boolean(data.enterToSend ?? true),
         compactDensity: Boolean(data.compactDensity ?? false),
@@ -85,6 +87,7 @@ export async function ensureUserAccount(user: User): Promise<{
       messageQuota: 50,
       theme: DEFAULT_SETTINGS.theme,
       defaultMode: DEFAULT_SETTINGS.defaultMode,
+      effortLevel: DEFAULT_SETTINGS.effortLevel,
       streamResponses: DEFAULT_SETTINGS.streamResponses,
       enterToSend: DEFAULT_SETTINGS.enterToSend,
       compactDensity: DEFAULT_SETTINGS.compactDensity,
@@ -139,6 +142,7 @@ export function subscribeUserAccount(
         settings: {
           theme: data.theme === 'dark' ? 'dark' : 'light',
           defaultMode: (data.defaultMode as ReasoningMode) ?? 'balanced',
+          ...(data.effortLevel ? { effortLevel: data.effortLevel as EffortLevel } : {}),
           streamResponses: Boolean(data.streamResponses ?? true),
           enterToSend: Boolean(data.enterToSend ?? true),
           compactDensity: Boolean(data.compactDensity ?? false),
@@ -275,6 +279,7 @@ export async function updateCloudSettings(
     await updateDoc(doc(db, 'users', uid), {
       theme: settings.theme,
       defaultMode: settings.defaultMode,
+      ...(settings.effortLevel ? { effortLevel: settings.effortLevel } : {}),
       streamResponses: settings.streamResponses,
       enterToSend: settings.enterToSend,
       compactDensity: settings.compactDensity,

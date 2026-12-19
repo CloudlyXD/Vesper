@@ -79,6 +79,15 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.55);
 }
 
+/*
+ * /redotheme <-> /oldtheme — DARK GLASS RESTORE MARKER
+ * Active preset: og-violet (/redotheme).
+ * When user says `/redotheme`, swap `html.dark` glass blocks below to:
+ *   .ios-glass:          linear-gradient(165deg, rgba(28, 22, 46, 0.52) 0%, rgba(16, 13, 28, 0.42) 100%), border rgba(255,255,255,0.14), inset rgba(255,255,255,0.16)
+ *   .ios-glass-card:     rgba(24, 20, 39, 0.62), border rgba(255,255,255,0.085), inset rgba(255,255,255,0.08)
+ *   .ios-glass-composer: linear-gradient(165deg, rgba(28, 22, 46, 0.44) 0%, rgba(16, 13, 28, 0.34) 100%), border rgba(255,255,255,0.16), inset rgba(255,255,255,0.16)
+ *   .ios-glass-sidebar:  linear-gradient(165deg, rgba(28, 22, 46, 0.5) 0%, rgba(16, 13, 28, 0.4) 100%), border-right rgba(255,255,255,0.14), inset rgba(255,255,255,0.1)
+ */
 html.dark .ios-glass {
   background: linear-gradient(165deg,
       rgba(28, 22, 46, 0.52) 0%,

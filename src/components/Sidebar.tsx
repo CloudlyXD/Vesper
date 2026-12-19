@@ -143,12 +143,8 @@ export function Sidebar({
             <span className="block text-[13px] font-medium text-[#14111E] dark:text-[#F4F2FA] truncate">
               {thread.title}
             </span>
-            <span className="block text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5 tabular-nums">
-              Veloris ·{' '}
-              {thread.messages.length > 0
-                ? thread.messages.length
-                : (thread.messageCount ?? 0)}{' '}
-              msg
+            <span className="block text-[11px] text-[#645E78] dark:text-[#9E97B5] truncate mt-0.5">
+              Veloris
             </span>
           </span>
         </button>

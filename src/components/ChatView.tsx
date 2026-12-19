@@ -34,6 +34,7 @@ import {
   Paperclip,
   PenLine,
   RefreshCw,
+  RotateCcw,
   SlidersHorizontal,
   Square,
   ThumbsDown,
@@ -46,6 +47,7 @@ import type {
   AppSettings,
   BirthdayReward,
   ChatThread,
+  EffortLevel,
   MessageAttachment,
   PlanId,
   ReasoningMode,
@@ -86,6 +88,7 @@ interface ChatViewProps {
   onRequireSignIn: (reason?: string) => void;
   onOpenBilling: () => void;
   onOpenRoleplay: () => void;
+  onResetRoleplay?: () => void;
   onSendMessage: (
     text: string,
     attachment?: MessageAttachment,
@@ -98,6 +101,7 @@ interface ChatViewProps {
   onEditMessage?: (messageId: string, newText: string, debate?: boolean) => void;
   onSwitchBranch?: (messageId: string, targetIndex: number) => void;
   onChangeMode: (mode: ReasoningMode) => void;
+  onChangeEffort?: (effort: EffortLevel, mode: ReasoningMode) => void;
 }
 
 /**
@@ -114,6 +118,14 @@ interface ChatViewProps {
  */
 const SHOW_MODEL_TAGS_IN_REASONING = false;
 const SHOW_RESPONSE_META_DETAILS = false;
+const EFFORT_LABELS: Record<EffortLevel, string> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  extra: 'Extra',
+  max: 'Max',
+};
+
 const MINIMAL_NEW_CHAT_HERO = true;
 let hasPlayedPrismIntro = false;
 
@@ -206,7 +218,7 @@ function StreamingMarkdown({
   }, [content, streaming]);
 
   const displayed = streaming ? content.slice(0, visibleLen) : content;
-  return <MarkdownRenderer content={displayed} />;
+  return <MarkdownRenderer content={displayed} streaming={streaming} />;
 }
 
 const EXPERIMENTAL_PILL_AURORA_BG = true;
@@ -232,6 +244,7 @@ export function ChatView({
   onRequireSignIn,
   onOpenBilling,
   onOpenRoleplay,
+  onResetRoleplay,
   onSendMessage,
   onRedoDebate,
   onStopStreaming,
@@ -239,6 +252,7 @@ export function ChatView({
   onEditMessage,
   onSwitchBranch,
   onChangeMode,
+  onChangeEffort,
 }: ChatViewProps) {
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState<MessageAttachment | undefined>();
@@ -289,9 +303,21 @@ export function ChatView({
   }, [showPrismIntro]);
   const [heroPreviewIdx, setHeroPreviewIdx] = useState<number | null>(null);
   const [modelSheetPage, setModelSheetPage] = useState<'main' | 'depth'>('main');
-  const [effortLevel, setEffortLevel] = useState<'low' | 'medium' | 'high' | 'extra' | 'max'>(() =>
-    thread.mode === 'instant' ? 'low' : thread.mode === 'deep' ? 'high' : 'medium',
-  );
+  const [effortLevel, setEffortLevel] = useState<EffortLevel>(() => {
+    if (settings.effortLevel) return settings.effortLevel;
+    return thread.mode === 'instant' ? 'low' : thread.mode === 'deep' ? 'high' : 'medium';
+  });
+  useEffect(() => {
+    if (settings.effortLevel) {
+      setEffortLevel(settings.effortLevel);
+      return;
+    }
+    setEffortLevel((prev) => {
+      if (thread.mode === 'instant') return 'low';
+      if (thread.mode === 'balanced') return 'medium';
+      return prev === 'high' || prev === 'extra' || prev === 'max' ? prev : 'high';
+    });
+  }, [settings.effortLevel, thread.id, thread.mode]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
@@ -771,7 +797,7 @@ export function ChatView({
             e.preventDefault();
           }
         }}
-        className={`flex-1 overflow-y-auto [scrollbar-gutter:stable] ${isStreaming ? '[overflow-anchor:none]' : ''} vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${activeStory ? 'pt-[112px] md:pt-24' : 'pt-[88px] md:pt-20'
+        className={`flex-1 overflow-y-auto [scrollbar-gutter:stable] ${isStreaming ? '[overflow-anchor:none]' : ''} vesper-scroll px-4 sm:px-6 lg:px-10 pb-36 md:pb-40 ${activeStory ? 'pt-[68px] md:pt-[72px]' : 'pt-[88px] md:pt-20'
           }`}
       >
         <div ref={feedContentRef} className="max-w-3xl mx-auto">
@@ -800,7 +826,7 @@ export function ChatView({
                     )
                   }
                   aria-label="Previous welcome message"
-                  className="lg:hidden absolute left-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
+                  className="lg:hidden absolute left-2 bottom-2 w-9 h-9 rounded-full ios-glass border border-black/[0.07] dark:border-white/[0.14] ![box-shadow:0_4px_14px_rgba(24,12,60,0.06)] dark:![box-shadow:0_4px_16px_rgba(0,0,0,0.34)] flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
                 >
                   <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                 </motion.button>
@@ -835,7 +861,7 @@ export function ChatView({
                     setHeroPreviewIdx((prev) => (prev === null ? 0 : prev + 1))
                   }
                   aria-label="Next welcome message"
-                  className="lg:hidden absolute right-2 bottom-2 w-9 h-9 rounded-full ios-glass border flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
+                  className="lg:hidden absolute right-2 bottom-2 w-9 h-9 rounded-full ios-glass border border-black/[0.07] dark:border-white/[0.14] ![box-shadow:0_4px_14px_rgba(24,12,60,0.06)] dark:![box-shadow:0_4px_16px_rgba(0,0,0,0.34)] flex items-center justify-center text-[#14111E] dark:text-[#F4F2FA]"
                 >
                   <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </motion.button>
@@ -859,7 +885,7 @@ export function ChatView({
                         style={{ fontFamily: font.family }}
                         className={`px-3 py-1 rounded-full text-xs border transition-colors ${active
                           ? 'bg-[#6D28D9] text-white border-[#6D28D9] shadow-sm'
-                          : 'ios-glass text-[#4A4361] dark:text-[#C5BEDB] hover:text-[#14111E] dark:hover:text-white'
+                          : 'ios-glass border-black/[0.07] dark:border-white/[0.14] ![box-shadow:0_2px_10px_rgba(24,12,60,0.05)] dark:![box-shadow:0_4px_12px_rgba(0,0,0,0.3)] text-[#4A4361] dark:text-[#C5BEDB] hover:text-[#14111E] dark:hover:text-white'
                           }`}
                       >
                         {font.label}
@@ -997,13 +1023,26 @@ export function ChatView({
                       Playing opposite {activeStory.characterName}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={onOpenRoleplay}
-                    className="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/18 hover:bg-white/25 backdrop-blur-md whitespace-nowrap shrink-0"
-                  >
-                    Stories
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {onResetRoleplay && (
+                      <button
+                        type="button"
+                        onClick={onResetRoleplay}
+                        title="Reset this roleplay from the opening scene"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-white/14 hover:bg-white/25 backdrop-blur-md whitespace-nowrap shrink-0 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                        <span>Reset</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onOpenRoleplay}
+                      className="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/18 hover:bg-white/25 backdrop-blur-md whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      Stories
+                    </button>
+                  </div>
                 </div>
               )}
               {activeStory && thread.messages[0]?.role !== 'assistant' && (
@@ -1742,7 +1781,7 @@ export function ChatView({
                           <Clapperboard className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span className="max-w-[96px] truncate">{activeStory.characterName}</span>
                           <span aria-hidden="true" className="opacity-45">·</span>
-                          <span className="text-[#4A4361] dark:text-[#D5CEE8]">{getModeLabel(thread.mode)}</span>
+                          <span className="text-[#4A4361] dark:text-[#D5CEE8]">{EFFORT_LABELS[effortLevel]}</span>
                           <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" aria-hidden="true" />
                         </motion.button>
                       ) : (
@@ -1760,7 +1799,7 @@ export function ChatView({
                           <WrapIcon name="sparkles" variant="whiteBg" className="w-3.5 h-3.5 shrink-0" />
                           <span>Veloris</span>
                           <span aria-hidden="true" className="opacity-45">·</span>
-                          <span className="text-[#4A4361] dark:text-[#D5CEE8]">{getModeLabel(thread.mode)}</span>
+                          <span className="text-[#4A4361] dark:text-[#D5CEE8]">{EFFORT_LABELS[effortLevel]}</span>
                           <ChevronDown className="w-3.5 h-3.5 opacity-70 shrink-0" aria-hidden="true" />
                         </motion.button>
                       )}
@@ -1984,7 +2023,11 @@ export function ChatView({
                           return;
                         }
                         setEffortLevel(item.id);
-                        onChangeMode(item.mode);
+                        if (onChangeEffort) {
+                          onChangeEffort(item.id, item.mode);
+                        } else {
+                          onChangeMode(item.mode);
+                        }
                       }}
                       className="w-full flex items-center justify-between gap-3 px-4 py-3.5 text-left hover:bg-black/[0.025] dark:hover:bg-white/[0.04] transition-colors"
                     >

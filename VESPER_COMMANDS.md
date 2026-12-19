@@ -32,6 +32,12 @@ Flip `FORCE_BIRTHDAY_PREVIEW = true` (or back to `false`) in `src/utils/welcome.
 ### `/nukechangebd`
 Flip `SHOW_BIRTHDAY_RESET_TEST_BUTTON = false` (or remove the temporary Reset button) in `src/components/SettingsView.tsx` once birthday lock testing is done.
 
+### `/redotheme`
+Switch Dark Mode frosted glass surfaces (`.ios-glass`, `.ios-glass-card`, `.ios-glass-composer`, `.ios-glass-sidebar`) in `src/index.css` back to the **original lighter translucent dark-violet glass** (`rgba(28, 22, 46, 0.52)` / `rgba(24, 20, 39, 0.62)` / `rgba(28, 22, 46, 0.44)` / `rgba(28, 22, 46, 0.5)`). Leave Light Mode untouched.
+
+### `/oldtheme`
+Switch Dark Mode frosted glass surfaces in `src/index.css` back to the **darker obsidian frosted glass** (`rgba(14, 11, 24, 0.68)` / `rgba(13, 10, 22, 0.72)` / `rgba(14, 11, 24, 0.66)`). Leave Light Mode untouched.
+
 ---
 
 ## Redo Flags
@@ -46,6 +52,7 @@ Flip `SHOW_BIRTHDAY_RESET_TEST_BUTTON = false` (or remove the temporary Reset bu
 | `SHOW_BIRTHDAY_RESET_TEST_BUTTON` | `src/components/SettingsView.tsx` | `true` | Shows temporary `Reset` button next to locked birthday for testing (`false` = remove) |
 | `ENABLE_BIRTHDAY_CARD_TILT` | `src/components/BirthdayGiftBox.tsx` | `false` | Disables tilt wobble when tapping the sealed birthday card (`true` = restore tilt) |
 | `SHOW_RESPONSE_META_DETAILS` | `src/components/ChatView.tsx` | `false` | Hides reasoning mode (`Balanced`, etc.) & response latency (`1.2s`) next to `Veloris` (`true` = show) |
+| `DARK_GLASS_THEME` | `src/index.css` | `og-violet` | Dark Mode frosted glass preset: `obsidian` (`/oldtheme`) vs `og-violet` (`/redotheme`) |
 
 ---
 

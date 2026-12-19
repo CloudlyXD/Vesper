@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { completeAnswer, reportGuidance, resumeInstruction } from './src/utils/responseDepth';
 import express, { Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -267,6 +268,7 @@ interface ChatRequestBody {
   webSearch?: boolean;
   messages?: IncomingMessage[];
   systemInstruction?: string;
+  generalChat?: boolean;
   mode?: ReasoningMode;
   stream?: boolean;
   threadId?: string;
@@ -1084,7 +1086,34 @@ async function startServer() {
 
     const fallbackConfigs = resolveFallbackConfigs(mode);
     const contents = buildContents(messages);
-    const trimmedSystem = typeof systemInstruction === 'string' ? systemInstruction.trim().slice(0, 4000) : '';
+    // Allow the visual format guide alongside existing personalization.
+    const lastUserText = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
+    const trimmedSystem = [
+      typeof systemInstruction === 'string' ? systemInstruction.trim().slice(0, 12000) : '',
+      req.body.generalChat === true ? reportGuidance(lastUserText) : '',
+    ].filter(Boolean).join('\n\n');
+    const continuation = new AbortController();
+    res.once('close', () => continuation.abort());
+    const emitContinuation = stream ? (text: string) => {
+      if (!res.destroyed) res.write(`data: ${JSON.stringify({ type: 'delta', text })}\n\n`);
+    } : undefined;
+
+    const finishGemini = (
+      text: string, reason: string | undefined, ai: GoogleGenAI,
+      cfg: { model: string; thinkingLevel: ThinkingLevel }, history: typeof contents, system: string,
+    ) => completeAnswer({text, reason}, async answer => {
+      const result = await ai.models.generateContent({
+        model: cfg.model,
+        contents: [...history, {role:'model', parts:[{text:answer}]},
+          {role:'user', parts:[{text:resumeInstruction}]}],
+        config: {
+          ...(system ? {systemInstruction:system} : {}),
+          thinkingConfig: {thinkingLevel:cfg.thinkingLevel},
+          abortSignal: continuation.signal,
+        },
+      });
+      return {text: result.text ?? '', reason: result.candidates?.[0]?.finishReason};
+    }, continuation.signal, emitContinuation);
 
     const buildNvidiaMessages = (extraSystem?: string) => {
       const sys = [trimmedSystem, extraSystem].filter(Boolean).join('\n\n');
@@ -1113,6 +1142,25 @@ async function startServer() {
 
     const nvidiaModelId = 'moonshotai/kimi-k3.1-pro';
     const nvidiaReasoningEffort = mode === 'deep' ? 'high' : mode === 'balanced' ? 'medium' : 'low';
+    const finishNvidia = (
+      text: string, reason: string | undefined, model: string, history: Array<Record<string, unknown>>,
+    ) => completeAnswer({text, reason}, async answer => {
+      const body = {
+        model, max_tokens: 16384, seed: 0, stream: false,
+        messages: [...history, {role:'assistant',content:answer}, {role:'user',content:resumeInstruction}],
+      };
+      const send = (effort?: string) => fetch(NVIDIA_INVOKE_URL, {
+        method: 'POST', signal: continuation.signal,
+        headers: { Authorization: `Bearer ${nvidiaApiKey}`, 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({...body, reasoning_effort:effort}),
+      });
+      let result = await send(nvidiaReasoningEffort);
+      if (result.status === 400 || result.status === 422) result = await send();
+      if (!result.ok) throw new Error('Continuation unavailable');
+      const data = await result.json() as {choices?: Array<{message?: {content?:string}; finish_reason?:string}>};
+      const choice = data.choices?.[0];
+      return {text:choice?.message?.content ?? '', reason:choice?.finish_reason};
+    }, continuation.signal, emitContinuation);
 
     if (!stream) {
       const startedAt = Date.now();
@@ -1134,7 +1182,8 @@ async function startServer() {
               contents,
               config,
             });
-            const replyText = response.text ?? '';
+            const answer = response.text ?? '';
+            const replyText = await finishGemini(answer, response.candidates?.[0]?.finishReason, ai, cfg, contents, trimmedSystem);
             const latencyMs = Date.now() - startedAt;
             const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
             void recordChatExchange({
@@ -1194,9 +1243,10 @@ async function startServer() {
           });
           if (nvRes.ok) {
             const nvData = (await nvRes.json()) as {
-              choices?: Array<{ message?: { content?: string } }>;
+              choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
             };
-            const replyText = nvData.choices?.[0]?.message?.content ?? '';
+            const answer = nvData.choices?.[0]?.message?.content ?? '';
+            const replyText = await finishNvidia(answer, nvData.choices?.[0]?.finish_reason, nvidiaModelId, buildNvidiaMessages());
             if (replyText) {
               const latencyMs = Date.now() - startedAt;
               const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
@@ -1253,7 +1303,6 @@ async function startServer() {
       /\b(from|on|via)\s+the\s+(web|internet|net)\b/i,
       /\b(check\s+live|live\s+(update|score|news|price|data)|real[-\s]?time\s+(info|data|news|price))\b/i,
     ];
-    const lastUserText = [...messages].reverse().find((m) => m.role === 'user')?.text ?? '';
     const promptRequestsWebSearch = FORCE_WEB_SEARCH_PATTERNS.some((re) => re.test(lastUserText));
     const effectiveForceWebSearch = Boolean(webSearch || promptRequestsWebSearch);
     const webSearchTool = {
@@ -1349,7 +1398,7 @@ async function startServer() {
                 thinkingLevel: cfg.thinkingLevel,
                 includeThoughts: canThink,
               },
-              ...(tavilyApiKey
+              ...(tavilyApiKey && round < 3
                 ? {
                     tools: [webSearchTool],
                     ...(forceSearchThisTurn
@@ -1374,7 +1423,9 @@ async function startServer() {
 
             const pendingCalls: Array<{ name: string; args: Record<string, unknown>; rawPart: unknown }> = [];
 
+            let finishReason: string | undefined;
             for await (const chunk of responseStream) {
+              finishReason = chunk.candidates?.[0]?.finishReason ?? finishReason;
               const parts = chunk.candidates?.[0]?.content?.parts;
               if (Array.isArray(parts) && parts.length > 0) {
                 for (const part of parts as any[]) {
@@ -1411,7 +1462,8 @@ async function startServer() {
               }
             }
 
-            if (pendingCalls.length === 0 || !tavilyApiKey || round === 3) {
+            if (finishReason === 'MAX_TOKENS' || pendingCalls.length === 0 || !tavilyApiKey || round === 3) {
+              fullStreamed = await finishGemini(fullStreamed, finishReason, ai, cfg, loopContents, baseSystem);
               break;
             }
 
@@ -1559,7 +1611,7 @@ async function startServer() {
               seed: 0,
               stream: true,
               reasoning_effort: nvidiaReasoningEffort,
-              ...(tavilyApiKey
+              ...(tavilyApiKey && round < 3
                 ? {
                     tools: [nvWebTool],
                     tool_choice: forceSearchThisTurn
@@ -1581,11 +1633,12 @@ async function startServer() {
           const decoder = new TextDecoder();
           let buffer = '';
           const toolCallsByIdx = new Map<number, { id: string; name: string; arguments: string }>();
+          let finishReason: string | undefined;
 
           while (true) {
             const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
+            if (done && !buffer) break;
+            buffer += done ? decoder.decode() + '\n' : decoder.decode(value, { stream: true });
             const lines = buffer.split('\n');
             buffer = lines.pop() ?? '';
 
@@ -1597,6 +1650,7 @@ async function startServer() {
               try {
                 const parsed = JSON.parse(payloadStr) as {
                   choices?: Array<{
+                    finish_reason?: string;
                     delta?: {
                       content?: string;
                       reasoning_content?: string;
@@ -1609,6 +1663,7 @@ async function startServer() {
                     };
                   }>;
                 };
+                finishReason = parsed.choices?.[0]?.finish_reason ?? finishReason;
                 const delta = parsed.choices?.[0]?.delta;
                 if (!delta) continue;
 
@@ -1648,7 +1703,8 @@ async function startServer() {
           }
 
           const calls = Array.from(toolCallsByIdx.values()).filter((c) => c.name === 'web_search');
-          if (calls.length === 0 || !tavilyApiKey || round === 3) {
+          if (finishReason === 'length' || calls.length === 0 || !tavilyApiKey || round === 3) {
+            fullStreamed = await finishNvidia(fullStreamed, finishReason, usedNvidiaModel, nvLoopMessages);
             break;
           }
 

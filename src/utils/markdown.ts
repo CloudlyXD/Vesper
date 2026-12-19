@@ -1,4 +1,5 @@
 export type InlineToken =
+  | { type: 'math'; value: string; display: boolean }
   | { type: 'text'; value: string }
   | { type: 'bold'; value: string }
   | { type: 'italic'; value: string }
@@ -7,6 +8,8 @@ export type InlineToken =
   | { type: 'link'; label: string; url: string };
 
 export type MarkdownBlock =
+  | { type: 'math'; text: string }
+  | { type: 'table'; headers: string[]; rows: string[][]; align: ('left' | 'right' | 'center')[] }
   | { type: 'heading'; level: 1 | 2 | 3; text: string }
   | { type: 'paragraph'; text: string }
   | { type: 'list'; ordered: boolean; items: string[] }
@@ -73,6 +76,27 @@ function findClosingSingleMarker(input: string, start: number, ch: '*' | '_'): n
   return -1;
 }
 
+// Keep currency and incomplete streaming delimiters as text.
+function readMath(input: string, start: number) {
+  const opening = input.slice(start, start + 2);
+  const closing = opening === '\\(' ? '\\)' : opening === '\\[' ? '\\]' :
+    opening === '$$' ? '$$' : input[start] === '$' ? '$' : '';
+  if (!closing) return;
+  const from = start + closing.length;
+  if (closing === '$' && /\s/.test(input[from] ?? '')) return;
+  for (let pos = from; pos < input.length && pos - from <= 8192; pos++) {
+    if (input.charCodeAt(pos) === 96) return;
+    if (input.startsWith(closing, pos)) {
+      const value = input.slice(from, pos);
+      if (!value.trim()) return;
+      if (closing === '$' && (/\s$/.test(value) || /\d/.test(input[pos+1] ?? '') ||
+          /^\d[\d,.]*\s+[a-zA-Z]/.test(value))) return;
+      return {value: value.trim(), display: closing === '$$' || closing === '\\]', end: pos + closing.length};
+    }
+    if (input[pos] === '\\') pos++;
+  }
+}
+
 export function parseInlineTokens(input: string): InlineToken[] {
   const tokens: InlineToken[] = [];
   let textBuf = '';
@@ -87,6 +111,21 @@ export function parseInlineTokens(input: string): InlineToken[] {
 
   while (i < input.length) {
     const ch = input[i];
+
+    if (ch === '\\' && input[i+1] === '$') {
+      textBuf += '$';
+      i += 2;
+      continue;
+    }
+    if (ch === '$' || ch === '\\') {
+      const math = readMath(input, i);
+      if (math) {
+        flushText();
+        tokens.push({type:'math', value:math.value, display:math.display});
+        i = math.end;
+        continue;
+      }
+    }
 
     // Inline code `...`
     if (ch === '`') {
@@ -158,6 +197,17 @@ export function parseInlineTokens(input: string): InlineToken[] {
   return tokens;
 }
 
+function tableCells(line: string) {
+  return line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '').split(/(?<!\\)\|/)
+    .map(cell => cell.trim().replace(/\\\|/g, '|'));
+}
+
+function startsTable(lines: string[], i: number) {
+  if (!lines[i]?.includes('|') || !lines[i+1]?.includes('|') || !/^[:|\s-]+$/.test(lines[i+1])) return false;
+  const separators = tableCells(lines[i+1]);
+  return separators.length === tableCells(lines[i]).length && separators.every(s => /^:?-+:?$/.test(s));
+}
+
 export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const blocks: MarkdownBlock[] = [];
@@ -172,16 +222,36 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       continue;
     }
 
+    if (trimmed === '$$' || trimmed === '\\[') {
+      const close = trimmed === '$$' ? '$$' : '\\]';
+      let end = i + 1;
+      while (end < lines.length && lines[end].trim() !== close && lines[end].trim() !== '') end++;
+      if (lines[end]?.trim() === close && end > i + 1) {
+        blocks.push({ type: 'math', text: lines.slice(i+1, end).join('\n') });
+        i = end + 1;
+        continue;
+      }
+    }
+
     // Fenced code block
     if (trimmed.startsWith('```')) {
-      const language = trimmed.slice(3).trim() || 'text';
+      const info = trimmed.slice(3).trim();
+      const inline = info.match(/^(visual|json|visualization|genui)?\s*(\{.*)$/i);
+      const language = inline ? inline[1] || 'text' : info || 'text';
       const codeLines: string[] = [];
+      if (inline) codeLines.push(inline[2].replace(/```$/, ''));
       i++;
-      while (i < lines.length && !lines[i].trim().startsWith('```')) {
+      let closed = !!inline && info.endsWith('```');
+      while (!closed && i < lines.length && !lines[i].trim().startsWith('```')) {
+        if (/^(visual|json|visualization|genui)$/i.test(language) && /}\s*```\s*$/.test(lines[i])) {
+          codeLines.push(lines[i++].replace(/```\s*$/, ''));
+          closed = true;
+          break;
+        }
         codeLines.push(lines[i]);
         i++;
       }
-      if (i < lines.length && lines[i].trim().startsWith('```')) {
+      if (!closed && i < lines.length && /^```+$/.test(lines[i].trim())) {
         i++;
       }
       blocks.push({
@@ -189,6 +259,22 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
         language,
         code: codeLines.join('\n'),
       });
+      continue;
+    }
+
+    if (startsTable(lines,i)) {
+      const headers = tableCells(lines[i]);
+      const align = tableCells(lines[i+1]).map(s =>
+        s.endsWith(':') ? (s.startsWith(':') ? 'center' : 'right') : 'left');
+      i += 2;
+      const rows: string[][] = [];
+      while (i < lines.length && lines[i].includes('|') && !lines[i].trim().startsWith('```')) {
+        const cells = tableCells(lines[i]);
+        if (cells.length !== headers.length) break;
+        rows.push(cells);
+        i++;
+      }
+      blocks.push({ type: 'table', headers, align, rows });
       continue;
     }
 
@@ -249,6 +335,8 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
     while (
       i < lines.length &&
       lines[i].trim() !== '' &&
+      !startsTable(lines,i) &&
+      !(paraLines.length && ['$$', '\\['].includes(lines[i].trim())) &&
       !lines[i].trim().startsWith('```') &&
       !HR_LINE_RE.test(lines[i].trim()) &&
       !/^(#{1,3})\s+/.test(lines[i].trim()) &&
@@ -256,8 +344,12 @@ export function parseMarkdownBlocks(markdown: string): MarkdownBlock[] {
       !/^[-*]\s+/.test(lines[i].trim()) &&
       !/^\d+\.\s+/.test(lines[i].trim())
     ) {
+      // Isolate an unfenced visual from adjacent prose, even without blank lines.
+      if (paraLines.length && !paraLines[0].startsWith('{') && /^\{\s*"(type|title)"\s*:/.test(lines[i].trim())) break;
       paraLines.push(lines[i].trim());
       i++;
+      if (paraLines[0].startsWith('{') && paraLines[paraLines.length-1].endsWith('}') &&
+          (i === lines.length || !/^[}\],]/.test(lines[i].trim()))) break;
     }
     if (paraLines.length > 0) {
       blocks.push({ type: 'paragraph', text: paraLines.join(' ') });
