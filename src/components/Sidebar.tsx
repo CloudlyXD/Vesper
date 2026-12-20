@@ -233,9 +233,11 @@ export function Sidebar({
               type="button"
               onClick={onCloseMobile}
               aria-label="Close threads drawer"
-              className="lg:hidden min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-xl text-[#645E78] dark:text-[#9E97B5] hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+              className="lg:hidden size-[44px] -mr-1 flex items-center justify-center rounded-full text-[#413C50] dark:text-[#E4E1EE] focus-visible:outline-2 focus-visible:outline-violet-500"
             >
-              <X className="w-4 h-4" aria-hidden="true" />
+              <span className="ios-glass mobile-header-pill size-[38px] rounded-full border grid place-items-center transition-transform active:scale-95">
+                <X className="size-5" aria-hidden="true" />
+              </span>
             </button>
           </div>
         </div>

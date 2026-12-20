@@ -98,6 +98,20 @@ html.dark .ios-glass {
     inset 0 1px 0 rgba(255, 255, 255, 0.16);
 }
 
+.ios-glass.mobile-header-pill {
+  background: rgba(250, 248, 255, 0.48);
+  box-shadow: 0 0 16px rgba(24, 12, 60, 0.10);
+}
+
+html:not(.dark) .mobile-header-pill.mobile-bell {
+  background: rgba(222, 216, 241, 0.68);
+}
+
+html.dark .ios-glass.mobile-header-pill {
+  background: rgba(22, 18, 37, 0.47);
+  box-shadow: 0 0 16px rgba(0, 0, 0, 0.32);
+}
+
 .vesper-header.ios-glass {
   box-shadow: 0 8px 32px rgba(36, 18, 82, 0.09);
 }
