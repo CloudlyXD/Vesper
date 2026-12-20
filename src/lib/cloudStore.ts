@@ -87,7 +87,6 @@ export async function ensureUserAccount(user: User): Promise<{
       messageQuota: 50,
       theme: DEFAULT_SETTINGS.theme,
       defaultMode: DEFAULT_SETTINGS.defaultMode,
-      effortLevel: DEFAULT_SETTINGS.effortLevel,
       streamResponses: DEFAULT_SETTINGS.streamResponses,
       enterToSend: DEFAULT_SETTINGS.enterToSend,
       compactDensity: DEFAULT_SETTINGS.compactDensity,
@@ -279,7 +278,6 @@ export async function updateCloudSettings(
     await updateDoc(doc(db, 'users', uid), {
       theme: settings.theme,
       defaultMode: settings.defaultMode,
-      ...(settings.effortLevel ? { effortLevel: settings.effortLevel } : {}),
       streamResponses: settings.streamResponses,
       enterToSend: settings.enterToSend,
       compactDensity: settings.compactDensity,
@@ -479,11 +477,6 @@ export async function persistCloudExchange(params: {
       role: 'assistant',
       text: assistantMsg.text.slice(0, 40000),
       ...(assistantMsg.mode ? { mode: assistantMsg.mode } : {}),
-      ...(assistantMsg.thoughts ? { thoughts: assistantMsg.thoughts.slice(0, 20000) } : {}),
-      ...(typeof assistantMsg.thinkingMs === 'number'
-        ? { thinkingMs: Math.round(assistantMsg.thinkingMs) }
-        : {}),
-      ...(assistantMsg.webSearch ? { webSearch: assistantMsg.webSearch } : {}),
       ...(assistantMsg.model ? { model: assistantMsg.model.slice(0, 80) } : {}),
       ...(typeof assistantMsg.latencyMs === 'number'
         ? { latencyMs: Math.round(assistantMsg.latencyMs) }

@@ -788,7 +788,9 @@ async function startServer() {
     }
     await upsertAccount(authResult.uid, authResult.email, authResult.name);
     const prefs = await getUserPreferences(authResult.uid);
-    res.json(prefs);
+    // Keep account-only preferences out of the browser-wide settings cache.
+    const { smoothCursor, ...settings } = prefs.settings ?? {};
+    res.json({ ...prefs, settings, smoothCursor: smoothCursor === true });
   });
 
   app.put('/api/preferences', async (req: Request, res: Response) => {
@@ -799,16 +801,25 @@ async function startServer() {
     }
     const body = (req.body ?? {}) as {
       settings?: Record<string, unknown>;
+      smoothCursor?: boolean;
       personalization?: Record<string, unknown>;
     };
     await upsertAccount(authResult.uid, authResult.email, authResult.name);
-    await updateUserPreferences(authResult.uid, {
-      settings: body.settings && typeof body.settings === 'object' ? body.settings : undefined,
-      personalization:
-        body.personalization && typeof body.personalization === 'object'
-          ? body.personalization
-          : undefined,
-    });
+    const settings = { ...body.settings };
+    delete settings.smoothCursor;
+    if (typeof body.smoothCursor === 'boolean') settings.smoothCursor = body.smoothCursor;
+    try {
+      await updateUserPreferences(authResult.uid, {
+        settings: Object.keys(settings).length ? settings : undefined,
+        personalization:
+          body.personalization && typeof body.personalization === 'object'
+            ? body.personalization
+            : undefined,
+      });
+    } catch {
+      res.status(503).json({ error: 'Could not save account preferences.' });
+      return;
+    }
     res.json({ ok: true });
   });
 

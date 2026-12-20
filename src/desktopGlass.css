@@ -1,0 +1,75 @@
+@keyframes vesper-reflection {
+  from { background-position: 0% 50%; }
+  to { background-position: 100% 50%; }
+}
+
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  html:not(.dark) :is(.vesper-header, .vesper-chat-composer) {
+    --glass-blur: 7px;
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(220%);
+    backdrop-filter: blur(var(--glass-blur)) saturate(220%);
+    background:
+      radial-gradient(ellipse 35% 140% at 0% 110%, #9575ff20, transparent),
+      radial-gradient(ellipse 36% 150% at 100% 0%, #50d9ff22, transparent),
+      linear-gradient(165deg, #ffffff73, #fafaff40 52%, #c6c1ed50);
+    border-color: #ffffffdb;
+    box-shadow:
+      inset 0 2px 2px #ffffffed,
+      inset 0 -2px 4px #7768b52e,
+      0 1px 0 #65559c40,
+      0 6px 22px #3d288014;
+  }
+
+  /* Small glyphs need less diffusion than full lines of conversation. */
+  html:not(.dark):has(.neon-glyphs-canvas) :is(.vesper-header, .vesper-chat-composer) {
+    --glass-blur: 4px;
+  }
+
+  html:not(.dark) .vesper-chat-composer.ios-glass-composer {
+    box-shadow:
+      inset 0 2px 3px #fff,
+      inset 2px 0 5px #ffffffcc,
+      inset -2px -3px 5px #7967bd33,
+      0 0 0 1px #7352b52e,
+      0 4px 8px #45208412,
+      -10px 14px 36px #7645cc26,
+      12px 10px 32px #55bcdf24;
+  }
+
+  /* Keep reflections behind the controls without clipping popovers. */
+  html:not(.dark) :is(.vesper-header, .vesper-chat-composer)::before,
+  html:not(.dark) :is(.vesper-header, .vesper-chat-composer)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+
+  html:not(.dark) :is(.vesper-header, .vesper-chat-composer)::before {
+    opacity: 0.22;
+    background: linear-gradient(115deg,
+      transparent 15%, #ac92ff30 29%, #fff9 38%, #fff2 42%,
+      transparent 47%, #76ddff38 60%, #ffbce830 72%, transparent 86%);
+    background-size: 180% 100%;
+    background-position: 50% 50%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html:not(.dark) :is(.vesper-header, .vesper-chat-composer)::before {
+      animation: vesper-reflection 9s ease-in-out infinite alternate;
+    }
+
+    html:not(.dark) :is(.vesper-header, .vesper-chat-composer)::after {
+      background: radial-gradient(ellipse 175px 95px at var(--glint, 50% 50%),
+        #ffffffed, #ffffff73 36%, #a3ecff36 68%, transparent);
+      opacity: 0;
+      transition: opacity 350ms ease;
+    }
+
+    html:not(.dark) :is(.vesper-header, .vesper-chat-composer):hover::after {
+      opacity: 0.32;
+    }
+  }
+}

@@ -4,6 +4,7 @@ import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import { ChevronDown, RotateCcw } from 'lucide-react';
 import type { DebateStance, DebateState, DebaterId } from '../types';
 import { VESPER_BOUNCE_SPRING, VESPER_EASE, VESPER_SPRING } from '../utils/motion';
+import { useContainerHorizontalBounds } from '../utils/floatingPillBounds';
 import { MarkdownRenderer } from './MarkdownRenderer';
 
 interface DebateBlockProps {
@@ -80,6 +81,7 @@ export function DebateBlock({ debate, hasAnswer = false, onRedo, onProgress }: D
   const cardRef = useRef<HTMLDivElement | null>(null);
   const slotRef = useRef<HTMLDivElement | null>(null);
   const pushY = useMotionValue(0);
+  const { pillLeft, pillWidth } = useContainerHorizontalBounds(cardRef);
 
   const isLive =
     debate.phase === 'preparing' ||
@@ -313,8 +315,8 @@ export function DebateBlock({ debate, hasAnswer = false, onRedo, onProgress }: D
       {typeof document !== 'undefined' &&
         createPortal(
           <motion.div
-            style={{ y: pushY }}
-            className="pointer-events-none fixed top-[58px] md:top-[64px] inset-x-3 flex justify-center z-[15] will-change-transform"
+            style={{ y: pushY, left: pillLeft, width: pillWidth }}
+            className="pointer-events-none fixed top-[58px] md:top-[64px] flex justify-center z-[15] will-change-transform"
           >
             <motion.button
               type="button"

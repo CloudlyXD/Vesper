@@ -761,6 +761,9 @@ export async function getUserPreferences(uid: string): Promise<{
   };
 }
 
+// Serialize JSON read/merge/write operations for the same account.
+const preferenceWrites = new Map<string, Promise<void>>();
+
 export async function updateUserPreferences(
   uid: string,
   patch: {
@@ -768,12 +771,23 @@ export async function updateUserPreferences(
     personalization?: Record<string, unknown>;
   },
 ): Promise<void> {
+  const previous = preferenceWrites.get(uid) ?? Promise.resolve();
+  const write = previous.catch(() => {}).then(() => savePreferences(uid, patch));
+  preferenceWrites.set(uid, write);
+  try {
+    await write;
+  } finally {
+    if (preferenceWrites.get(uid) === write) preferenceWrites.delete(uid);
+  }
+}
+
+async function savePreferences(uid: string, patch: Parameters<typeof updateUserPreferences>[1]) {
   const sb = getSupabaseClient();
   if (!sb) {
     if (!localDb.preferencesByUser) localDb.preferencesByUser = {};
     const prev = localDb.preferencesByUser[uid] ?? {};
     localDb.preferencesByUser[uid] = {
-      settings: patch.settings ?? prev.settings,
+      settings: patch.settings ? { ...prev.settings, ...patch.settings } : prev.settings,
       personalization: patch.personalization ?? prev.personalization,
     };
     scheduleSaveLocalDb();
@@ -781,14 +795,16 @@ export async function updateUserPreferences(
   }
 
   const updateFields: Record<string, unknown> = {};
-  if (patch.settings) updateFields.settings_json = patch.settings;
+  if (patch.settings) {
+    const { data, error } = await sb.from('vesper_accounts').select('settings_json').eq('uid', uid).single();
+    if (error) throw error;
+    updateFields.settings_json = { ...data.settings_json, ...patch.settings };
+  }
   if (patch.personalization) updateFields.personalization_json = patch.personalization;
   if (Object.keys(updateFields).length === 0) return;
 
-  const { error } = await sb.from('vesper_accounts').update(updateFields).eq('uid', uid);
-  if (error) {
-    console.warn('[Vesper] Supabase updateUserPreferences warning:', error.message);
-  }
+  const { error } = await sb.from('vesper_accounts').update(updateFields).eq('uid', uid).select('uid').single();
+  if (error) throw error;
 }
 
 export async function getUserCustomCharacters(uid: string): Promise<StoredCustomCharacter[]> {

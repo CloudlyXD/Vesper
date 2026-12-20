@@ -1,4 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import NewChatBackground from './components/NewChatBackground';
+import { SmoothCursor } from './components/SmoothCursor';
+import { useCursorPreference } from './components/useCursorPreference';
+import './components/SmoothCursor.css';
+import { useDesktopGlass } from './desktopGlass';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { VESPER_BOUNCE_SPRING, VESPER_EASE, VESPER_SPRING } from './utils/motion';
 import {
@@ -192,10 +197,14 @@ export default function App() {
     signOutUser,
     getIdToken,
   } = useAuth();
+  const cursor = useCursorPreference(user);
 
   const [settings, setSettings] = useState<AppSettings>(() =>
     loadJson<AppSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
   );
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const userChangedSettingsRef = useRef(false);
   const [personalization, setPersonalization] = useState<PersonalizationPrefs>(() => {
     try {
       const lastUid = window.localStorage.getItem(STORAGE_KEYS.lastUid);
@@ -505,10 +514,15 @@ export default function App() {
             },
           })
             .then((r) => (r.ok ? r.json() : null))
-            .then((data: { settings?: Partial<AppSettings>; personalization?: Partial<PersonalizationPrefs> } | null) => {
+            .then((data: { smoothCursor?: boolean; settings?: Partial<AppSettings>; personalization?: Partial<PersonalizationPrefs> } | null) => {
               if (cancelled || !data) return;
+              cursor.load(data.smoothCursor === true);
               if (data.settings && Object.keys(data.settings).length > 0) {
-                setSettings((prev) => ({ ...prev, ...data.settings }));
+                setSettings((prev) => ({
+                  ...prev,
+                  ...data.settings,
+                  ...(userChangedSettingsRef.current ? { theme: prev.theme, defaultMode: prev.defaultMode } : {}),
+                }));
               }
               if (data.personalization && Object.keys(data.personalization).length > 0) {
                 const merged = { ...DEFAULT_PERSONALIZATION, ...data.personalization };
@@ -2087,25 +2101,25 @@ export default function App() {
   };
 
   const handleUpdateSettings = (partial: Partial<AppSettings>) => {
-    setSettings((prev) => {
-      const next = { ...prev, ...partial };
-      if (user) {
-        void updateCloudSettings(user.uid, next);
-        void getIdToken().then((token) => {
-          if (!token) return;
-          void fetch('/api/preferences', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${token}`,
-              'X-Guest-Fingerprint': getBrowserFingerprint(),
-            },
-            body: JSON.stringify({ settings: next }),
-          }).catch(() => { });
-        });
-      }
-      return next;
-    });
+    userChangedSettingsRef.current = true;
+    const next = { ...settingsRef.current, ...partial };
+    settingsRef.current = next;
+    setSettings(next);
+    if (user) {
+      void updateCloudSettings(user.uid, next);
+      void getIdToken().then((token) => {
+        if (!token) return;
+        void fetch('/api/preferences', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+            'X-Guest-Fingerprint': getBrowserFingerprint(),
+          },
+          body: JSON.stringify({ settings: next }),
+        }).catch(() => { });
+      });
+    }
   };
 
   const handleResetWorkspace = () => {
@@ -2142,7 +2156,8 @@ export default function App() {
     setInvoices((prev) => [invoice, ...prev]);
   };
 
-  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
+  useDesktopGlass();
   const appRootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -2187,6 +2202,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
+      {cursor.visible && cursor.enabled && <div className="smooth-cursor-active"><SmoothCursor /></div>}
       <div
         ref={appRootRef}
         className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden"
@@ -2205,7 +2221,7 @@ export default function App() {
         />
 
         {/* Floating Glass Header on mobile, full-width frosted Glass Header on PC */}
-        <header className="absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b ![box-shadow:0_8px_32px_rgba(36,18,82,0.09)] dark:![box-shadow:none] z-30">
+        <header className="vesper-header absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b z-30">
           {/* Zone 1: Brand Title + Drawer Trigger */}
           <div className="flex items-center gap-2 min-w-0">
             {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
@@ -2390,8 +2406,13 @@ export default function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -6 }}
                 transition={{ duration: 0.22, ease: VESPER_EASE }}
-                className="flex-1 min-w-0 h-full"
+                className="relative flex-1 min-w-0 h-full"
               >
+                <AnimatePresence>
+                  {isOnEmptyNewChat && (
+                    <NewChatBackground key="glyphs" lightMode={settings.theme !== 'dark'} />
+                  )}
+                </AnimatePresence>
                 <ChatView
                   thread={activeThread}
                   activeWrap={activeWrap}
@@ -2522,6 +2543,7 @@ export default function App() {
                 className="flex-1 min-w-0 h-full"
               >
                 <SettingsView
+                  cursor={cursor}
                   page={settingsPage}
                   onChangePage={setSettingsPage}
                   settings={settings}

@@ -1,0 +1,13 @@
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  html:has(.smooth-cursor-active > div) * {
+    cursor: none !important;
+  }
+
+  html.dark .smooth-cursor-active path[fill="black"] {
+    fill: white;
+  }
+
+  html.dark .smooth-cursor-active path[stroke="white"] {
+    stroke: #14111e;
+  }
+}

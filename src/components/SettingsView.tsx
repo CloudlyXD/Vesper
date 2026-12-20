@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import type { useCursorPreference } from './useCursorPreference';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ChevronRight,
@@ -27,6 +28,7 @@ import { IosBottomSheet } from './IosBottomSheet';
 import { IosSegmentedControl } from './IosSegmentedControl';
 
 interface SettingsViewProps {
+  cursor: ReturnType<typeof useCursorPreference>;
   page: SettingsPage;
   onChangePage: (page: SettingsPage) => void;
   settings: AppSettings;
@@ -493,6 +495,7 @@ function PromptEditorModal({
 }
 
 function IosToggleRow({
+  disabled,
   label,
   description,
   checked,
@@ -502,6 +505,7 @@ function IosToggleRow({
   description: string;
   checked: boolean;
   onChange: (next: boolean) => void;
+  disabled?: boolean;
 }) {
   return (
     <div className="flex items-center justify-between gap-4 px-4 py-3.5 min-h-[60px]">
@@ -512,6 +516,7 @@ function IosToggleRow({
       <button
         type="button"
         role="switch"
+        disabled={disabled}
         aria-checked={checked}
         aria-label={label}
         onClick={() => onChange(!checked)}
@@ -548,6 +553,7 @@ const PAGE_TITLES: Record<Exclude<SettingsPage, 'root'>, { title: string; subtit
 };
 
 export function SettingsView({
+  cursor,
   page,
   onChangePage,
   settings,
@@ -994,6 +1000,20 @@ export function SettingsView({
                         size="sm"
                       />
                     </div>
+                    {cursor.visible && (
+                      <IosToggleRow
+                        label="Smooth Cursor"
+                        description={!isSignedIn ? 'Sign in to save this desktop preference.'
+                          : cursor.status === 'saving' ? 'Saving to your account…'
+                          : cursor.status === 'error' ? 'Could not save your choice. Try again.'
+                          : 'Use an animated arrow instead of the system pointer on desktop.'}
+                        checked={cursor.enabled}
+                        disabled={cursor.status === 'saving'}
+                        onChange={(next) => isSignedIn
+                          ? cursor.save(next)
+                          : onRequireSignIn('Sign in to enable Smooth Cursor on your account.')}
+                      />
+                    )}
                   </SectionGroup>
 
                   <SectionGroup title="Chat Experience">

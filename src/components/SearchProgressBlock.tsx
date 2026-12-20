@@ -4,6 +4,7 @@ import { ChevronDown, ExternalLink } from 'lucide-react';
 import { AnimatePresence, animate, motion, useMotionValue } from 'motion/react';
 import type { WebSearchInfo } from '../types';
 import { VESPER_EASE, VESPER_SPRING } from '../utils/motion';
+import { useContainerHorizontalBounds } from '../utils/floatingPillBounds';
 
 interface SearchProgressBlockProps {
   webSearch: WebSearchInfo;
@@ -15,6 +16,7 @@ export function SearchProgressBlock({ webSearch }: SearchProgressBlockProps) {
   const cardRef = useRef<HTMLDivElement | null>(null);
   const slotRef = useRef<HTMLButtonElement | null>(null);
   const pushY = useMotionValue(0);
+  const { pillLeft, pillWidth } = useContainerHorizontalBounds(cardRef);
 
   const isSearching = webSearch.status === 'searching';
   const latestQuery = webSearch.queries[webSearch.queries.length - 1] ?? '';
@@ -185,8 +187,8 @@ export function SearchProgressBlock({ webSearch }: SearchProgressBlockProps) {
       {typeof document !== 'undefined' &&
         createPortal(
           <motion.div
-            style={{ y: pushY }}
-            className="pointer-events-none fixed top-[58px] md:top-[64px] inset-x-3 flex justify-center z-[15] will-change-transform"
+            style={{ y: pushY, left: pillLeft, width: pillWidth }}
+            className="pointer-events-none fixed top-[58px] md:top-[64px] flex justify-center z-[15] will-change-transform"
           >
             <motion.button
               type="button"

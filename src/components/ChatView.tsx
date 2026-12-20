@@ -1389,7 +1389,7 @@ export function ChatView({
             }`}
         />
         <div
-          className={`relative z-10 max-w-3xl mx-auto lg:transition-[margin-bottom] lg:duration-500 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${thread.messages.length === 0 ? 'lg:mb-[26vh]' : ''
+          className={`relative z-10 max-w-3xl lg:max-w-[800px] mx-auto lg:transition-[margin-bottom] lg:duration-500 lg:ease-[cubic-bezier(0.22,1,0.36,1)] ${thread.messages.length === 0 ? 'lg:mb-[26vh]' : ''
             }`}
         >
           <AnimatePresence>
@@ -1586,7 +1586,7 @@ export function ChatView({
               if ((e.target as HTMLElement).closest('button, a, input, textarea')) return;
               textareaRef.current?.focus();
             }}
-            className="relative pointer-events-auto rounded-[28px] ios-glass-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
+            className="relative pointer-events-auto rounded-[28px] ios-glass-composer vesper-chat-composer p-2.5 sm:p-3 space-y-2 focus-within:ring-2 focus-within:ring-[#6D28D9]/25 dark:focus-within:ring-[#8B5CF6]/35 transition-shadow cursor-text"
           >
             {showPrismIntro && <span aria-hidden="true" className="vesper-prism-ring !m-0" />}
             {/* Quota Warning Strip (signed-in monthly OR Incognito Chat 24h quota) */}
