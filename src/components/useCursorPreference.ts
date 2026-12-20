@@ -8,7 +8,7 @@ function subscribe(update: () => void) {
 }
 
 export function useCursorPreference(user: User | null) {
-  const visible = useSyncExternalStore(subscribe, () => desktop.matches);
+  const isDesktop = useSyncExternalStore(subscribe, () => desktop.matches);
   const [choice, setChoice] = useState<{
     owner: User;
     enabled: boolean;
@@ -43,5 +43,5 @@ export function useCursorPreference(user: User | null) {
     }
   }
 
-  return { visible, enabled, load, save, status: current?.status };
+  return { isDesktop, enabled, load, save, status: current?.status };
 }

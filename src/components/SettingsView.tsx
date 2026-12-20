@@ -1000,7 +1000,7 @@ export function SettingsView({
                         size="sm"
                       />
                     </div>
-                    {cursor.visible && (
+                    {cursor.isDesktop && (
                       <IosToggleRow
                         label="Smooth Cursor"
                         description={!isSignedIn ? 'Sign in to save this desktop preference.'

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { DesktopHeader } from './components/DesktopHeader';
 import NewChatBackground from './components/NewChatBackground';
 import { SmoothCursor } from './components/SmoothCursor';
 import { useCursorPreference } from './components/useCursorPreference';
@@ -74,11 +75,6 @@ import { RoleplayView } from './components/RoleplayView';
 import { SettingsView } from './components/SettingsView';
 import { Sidebar } from './components/Sidebar';
 
-/**
- * /redorp — EXPERIMENTAL ISOLATED ROLEPLAY MODE
- * Flip `HIDE_SIDEBAR_ON_ROLEPLAY = false` to restore the sidebar trigger & drawer in Roleplay.
- */
-const HIDE_SIDEBAR_ON_ROLEPLAY = true;
 const SHOW_RP_AGE_GATE_ICON = false;
 
 const getRpAgeGateKey = (uid?: string | null) =>
@@ -198,6 +194,7 @@ export default function App() {
     getIdToken,
   } = useAuth();
   const cursor = useCursorPreference(user);
+  const desktop = cursor.isDesktop;
 
   const [settings, setSettings] = useState<AppSettings>(() =>
     loadJson<AppSettings>(STORAGE_KEYS.settings, DEFAULT_SETTINGS),
@@ -995,12 +992,6 @@ export default function App() {
     webSearch?: boolean,
   ) => {
     const assistantMsgId = assistantPlaceholder.id;
-    const token = user ? await getIdToken() : null;
-    if (user && !token) {
-      openSignInPrompt('Your session expired. Sign in with Google again to continue.');
-      return;
-    }
-
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -1022,6 +1013,12 @@ export default function App() {
       }));
 
     try {
+      const token = user ? await getIdToken() : null;
+      if (controller.signal.aborted) return;
+      if (user && !token) {
+        openSignInPrompt('Your session expired. Sign in with Google again to continue.');
+        return;
+      }
       const story = allStories.find(
         (s) => s.id === (threadWithUser.storyId ?? threadWithUser.wrapId),
       );
@@ -1331,7 +1328,10 @@ export default function App() {
         ),
       );
     } finally {
-      setIsStreaming(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -1563,8 +1563,10 @@ export default function App() {
         }));
       }
     } finally {
-      abortRef.current = null;
-      setIsStreaming(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        setIsStreaming(false);
+      }
     }
   };
 
@@ -2157,6 +2159,11 @@ export default function App() {
   };
 
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
+  const sidebarAvailable = activeTab !== 'roleplay' && Boolean(activeThread);
+  const toggleSidebar = () => {
+    if (window.innerWidth >= 1024) setDesktopSidebarOpen(open => !open);
+    else setMobileDrawerOpen(true);
+  };
   useDesktopGlass();
   const appRootRef = useRef<HTMLDivElement | null>(null);
 
@@ -2193,6 +2200,34 @@ export default function App() {
     { id: 'billing', label: 'Billing', icon: CreditCard },
     { id: 'settings', label: 'Settings', icon: SettingsIcon },
   ];
+  const bell = (
+    <NotificationBell
+      notifications={notifications}
+      onMarkRead={handleMarkNotificationRead}
+      onMarkAllRead={handleMarkAllNotificationsRead}
+      onDismiss={handleDismissNotification}
+    />
+  );
+  const startChat = () => {
+    resetPrismIntro();
+    setMobileDrawerOpen(false);
+    setActiveRpThreadId(null);
+    handleNewThread();
+  };
+  const back = activeTab === 'billing' || (activeTab === 'settings' && settingsPage !== 'root')
+    ? { label: 'Back to Settings', action: () => {
+        setSettingsPage('root');
+        setActiveTab('settings');
+      } }
+    : activeTab === 'roleplay' && rpAgeVerified && activeRpThread
+      ? { label: 'Back to Roleplay', action: () => {
+          setMobileDrawerOpen(false);
+          setActiveRpThreadId(null);
+        } }
+      : activeTab === 'settings' || activeTab === 'roleplay'
+        ? { label: 'Back to Chat', action: startChat }
+        : null;
+
   const activeTabLabel = navItems.find((n) => n.id === activeTab)?.label ?? 'Chat';
   const isOnEmptyNewChat =
     activeTab === 'chat' &&
@@ -2202,7 +2237,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      {cursor.visible && cursor.enabled && <div className="smooth-cursor-active"><SmoothCursor /></div>}
+      {desktop && cursor.enabled && <div className="smooth-cursor-active"><SmoothCursor /></div>}
       <div
         ref={appRootRef}
         className="relative h-dvh flex flex-col bg-[#F4F2FA] dark:bg-[#08070D] text-[#14111E] dark:text-[#F4F2FA] overflow-hidden"
@@ -2220,147 +2255,101 @@ export default function App() {
           className="md:hidden pointer-events-none fixed top-0 inset-x-0 h-7 vesper-top-scrim z-20"
         />
 
-        {/* Floating Glass Header on mobile, full-width frosted Glass Header on PC */}
-        <header className="vesper-header absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b z-30">
-          {/* Zone 1: Brand Title + Drawer Trigger */}
-          <div className="flex items-center gap-2 min-w-0">
-            {!(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
-                    if (activeTab !== 'chat') {
-                      setActiveTab('chat');
-                      setDesktopSidebarOpen(true);
-                    } else {
-                      setDesktopSidebarOpen((prev) => !prev);
-                    }
-                  } else {
-                    setMobileDrawerOpen(true);
-                  }
-                }}
-                aria-label="Toggle navigation and conversations drawer"
-                title="Toggle sidebar"
-                className={`min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0 ${activeTab === 'chat' ? '' : 'lg:hidden'
-                  }`}
-              >
-                <SidebarSlideIcon className="w-5 h-5" />
-              </button>
-            )}
-            <div className="flex items-baseline gap-1.5 min-w-0">
-              <button
-                type="button"
-                onClick={() => setActiveTab('chat')}
-                className="text-lg leading-none font-display font-bold tracking-tight text-[#14111E] dark:text-[#F4F2FA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
-              >
-                Vesper
-              </button>
-              {activeTab !== 'chat' && (
-                <span className="inline-flex items-baseline gap-1 text-[13px] leading-none font-medium text-[#645E78] dark:text-[#9E97B5] whitespace-nowrap shrink-0">
-                  <span aria-hidden="true" className="opacity-45">/</span>
-                  <span className="text-[#5B21B6] dark:text-[#C4B5FD]">{activeTabLabel}</span>
-                </span>
+        {desktop ? (
+          <DesktopHeader
+            lightMode={settings.theme === 'light'}
+            bell={bell}
+            sidebarOpen={desktopSidebarOpen}
+            onSidebar={sidebarAvailable ? toggleSidebar : undefined}
+            showNewChat={activeTab === 'chat' && Boolean(activeThread) && !isOnEmptyNewChat}
+            onNew={startChat}
+            back={back}
+          />
+        ) : (
+          <header className="vesper-header absolute top-1.5 md:top-0 inset-x-3 md:inset-x-0 shrink-0 h-12 md:h-14 flex items-center justify-between gap-2 md:gap-6 px-3.5 sm:px-6 rounded-2xl md:rounded-none ios-glass border md:border-0 md:border-b z-30">
+            {/* Zone 1: Brand Title + Drawer Trigger */}
+            <div className="flex items-center gap-2 min-w-0">
+              {sidebarAvailable && (
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  aria-label="Toggle navigation and conversations drawer"
+                  title="Toggle sidebar"
+                  className="min-h-[38px] min-w-[38px] -ml-1.5 flex items-center justify-center rounded-xl text-[#4A4361] dark:text-[#C5BEDB] hover:bg-black/[0.04] dark:hover:bg-white/[0.06] transition-colors shrink-0"
+                >
+                  <SidebarSlideIcon className="w-5 h-5" />
+                </button>
+              )}
+              <div className="flex items-baseline gap-1.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('chat')}
+                  className="text-lg leading-none font-display font-bold tracking-tight text-[#14111E] dark:text-[#F4F2FA] whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#6D28D9]"
+                >
+                  Vesper
+                </button>
+                {activeTab !== 'chat' && (
+                  <span className="inline-flex items-baseline gap-1 text-[13px] leading-none font-medium text-[#645E78] dark:text-[#9E97B5] whitespace-nowrap shrink-0">
+                    <span aria-hidden="true" className="opacity-45">/</span>
+                    <span className="text-[#5B21B6] dark:text-[#C4B5FD]">{activeTabLabel}</span>
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {/* Zone 2: Spacer (PC navigation lives in Sidebar & Settings) */}
+            <div className="hidden md:block md:flex-1" aria-hidden="true" />
+
+            {/* Zone 3: Notification Bell (Chat only) + Single Primary Action */}
+            <div className="shrink-0 flex items-center gap-1.5 md:gap-2">
+              {activeTab === 'chat' && bell}
+              {back ? (
+                <motion.button
+                  type="button"
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.94 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={back.action}
+                  className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                  <span>{back.label}</span>
+                </motion.button>
+              ) : (
+                <motion.button
+                  type="button"
+                  disabled={isOnEmptyNewChat}
+                  whileHover={isOnEmptyNewChat ? undefined : { scale: 1.03 }}
+                  whileTap={isOnEmptyNewChat ? undefined : { scale: 0.94 }}
+                  transition={VESPER_BOUNCE_SPRING}
+                  onClick={() => handleNewThread()}
+                  className={`inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${isOnEmptyNewChat
+                    ? 'bg-black/[0.05] dark:bg-white/[0.07] text-[#8E87A3] dark:text-[#645E78] cursor-default opacity-75'
+                    : 'ios-plum-button text-white'
+                    }`}
+                >
+                  <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
+                  <span>New Chat</span>
+                </motion.button>
               )}
             </div>
-          </div>
-
-          {/* Zone 2: Spacer (PC navigation lives in Sidebar & Settings) */}
-          <div className="hidden md:block md:flex-1" aria-hidden="true" />
-
-          {/* Zone 3: Notification Bell (Chat only) + Single Primary Action */}
-          <div className="shrink-0 flex items-center gap-1.5 md:gap-2">
-            {activeTab === 'chat' && (
-              <NotificationBell
-                notifications={notifications}
-                onMarkRead={handleMarkNotificationRead}
-                onMarkAllRead={handleMarkAllNotificationsRead}
-                onDismiss={handleDismissNotification}
-              />
-            )}
-            {activeTab === 'billing' || (activeTab === 'settings' && settingsPage !== 'root') ? (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.94 }}
-                transition={VESPER_BOUNCE_SPRING}
-                onClick={() => {
-                  if (activeTab === 'billing') {
-                    setSettingsPage('root');
-                    setActiveTab('settings');
-                  } else {
-                    setSettingsPage('root');
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-                <span>Back to Settings</span>
-              </motion.button>
-            ) : activeTab === 'roleplay' && rpAgeVerified && activeRpThread ? (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.94 }}
-                transition={VESPER_BOUNCE_SPRING}
-                onClick={() => {
-                  setMobileDrawerOpen(false);
-                  setActiveRpThreadId(null);
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-                <span>Back to Roleplay</span>
-              </motion.button>
-            ) : activeTab === 'settings' ||
-              (HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay') ? (
-              <motion.button
-                type="button"
-                whileHover={{ scale: 1.03 }}
-                whileTap={{ scale: 0.94 }}
-                transition={VESPER_BOUNCE_SPRING}
-                onClick={() => {
-                  resetPrismIntro();
-                  setMobileDrawerOpen(false);
-                  setActiveRpThreadId(null);
-                  handleNewThread();
-                }}
-                className="inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium bg-black/[0.05] dark:bg-white/[0.09] text-[#14111E] dark:text-[#F4F2FA] hover:bg-black/[0.09] dark:hover:bg-white/[0.14] whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-                <span>Back to Chat</span>
-              </motion.button>
-            ) : (
-              <motion.button
-                type="button"
-                disabled={isOnEmptyNewChat}
-                whileHover={isOnEmptyNewChat ? undefined : { scale: 1.03 }}
-                whileTap={isOnEmptyNewChat ? undefined : { scale: 0.94 }}
-                transition={VESPER_BOUNCE_SPRING}
-                onClick={() => handleNewThread()}
-                className={`inline-flex items-center gap-1.5 px-2.5 md:px-3.5 py-1.5 md:py-2 min-h-[32px] md:min-h-[38px] rounded-lg md:rounded-xl text-xs md:text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${isOnEmptyNewChat
-                  ? 'bg-black/[0.05] dark:bg-white/[0.07] text-[#8E87A3] dark:text-[#645E78] cursor-default opacity-75'
-                  : 'ios-plum-button text-white'
-                  }`}
-              >
-                <Plus className="w-3.5 h-3.5 md:w-4 md:h-4" aria-hidden="true" />
-                <span>New Chat</span>
-              </motion.button>
-            )}
-          </div>
-        </header>
+          </header>
+        )}
 
         {/* Main Workspace */}
         <main className="relative flex-1 min-h-0 flex overflow-hidden">
-          {activeThread && !(HIDE_SIDEBAR_ON_ROLEPLAY && activeTab === 'roleplay' && rpAgeVerified) && (
+          {activeThread && sidebarAvailable && (
             <Sidebar
               threads={generalThreads}
               activeThreadId={activeThread.id}
-              activeTab={activeTab === 'roleplay' && !rpAgeVerified ? 'chat' : activeTab}
+              activeTab={activeTab}
               profile={profile}
               isSignedIn={Boolean(user)}
               authReady={authReady}
               onSelectTab={(tab) => {
                 if (tab === 'roleplay') {
+                  setMobileDrawerOpen(false);
+                  setDesktopSidebarOpen(false);
                   setActiveRpThreadId(null);
                 }
                 if (tab === 'settings') {
@@ -2386,13 +2375,15 @@ export default function App() {
               onTogglePin={handleTogglePinThread}
               onDeleteThread={handleDeleteThread}
               onOpenSettings={() => {
+                setDesktopSidebarOpen(false);
                 setSettingsPage('root');
                 setActiveTab('settings');
               }}
               onRequireSignIn={openSignInPrompt}
               onSignOut={handleSignOut}
               mobileOpen={mobileDrawerOpen}
-              desktopOpen={activeTab === 'chat' && desktopSidebarOpen}
+              desktopOpen={desktopSidebarOpen}
+              onCloseDesktop={desktop ? () => setDesktopSidebarOpen(false) : undefined}
               isOnEmptyNewChat={isOnEmptyNewChat}
               onCloseMobile={() => setMobileDrawerOpen(false)}
             />

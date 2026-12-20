@@ -13,7 +13,7 @@ import type { ChatThread, TabId, UserProfile } from '../types';
 import { filterThreads } from '../utils/wraps';
 import { isRoleplayThreadId } from '../data/modelsAndStories';
 import { VESPER_BOUNCE_SPRING, VESPER_EASE, VESPER_SPRING } from '../utils/motion';
-import { VesperChatsMark, WrapIcon } from './WrapIcon';
+import { SidebarSlideIcon, VesperChatsMark, WrapIcon } from './WrapIcon';
 
 const SHOW_SIDEBAR_NEW_CHAT_BUTTON = false;
 
@@ -34,6 +34,7 @@ interface SidebarProps {
   onSignOut: () => Promise<void>;
   mobileOpen: boolean;
   desktopOpen: boolean;
+  onCloseDesktop?: () => void;
   isOnEmptyNewChat?: boolean;
   onCloseMobile: () => void;
 }
@@ -55,6 +56,7 @@ export function Sidebar({
   onSignOut,
   mobileOpen,
   desktopOpen,
+  onCloseDesktop,
   isOnEmptyNewChat = false,
   onCloseMobile,
 }: SidebarProps) {
@@ -184,9 +186,21 @@ export function Sidebar({
 
   const sidebarBody = (
     <div className="flex flex-col h-full ios-glass-sidebar">
-      <div className="p-4 space-y-3 border-b border-black/[0.05] dark:border-white/[0.07]">
+      <div className={`p-4 space-y-3 border-b border-black/[0.05] dark:border-white/[0.07] ${onCloseDesktop ? 'lg:pt-[9px]' : ''}`}>
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          {onCloseDesktop && (
+            <button
+              type="button"
+              aria-label="Close sidebar"
+              aria-expanded={desktopOpen}
+              title="Close sidebar"
+              onClick={onCloseDesktop}
+              className="hidden lg:flex ml-0.5 size-[38px] items-center justify-center rounded-full text-[#241c38] dark:text-[#f7f5ff] hover:bg-violet-950/10 dark:hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-violet-500"
+            >
+              <SidebarSlideIcon className="size-5" />
+            </button>
+          )}
+          <div className={`flex items-center gap-2 min-w-0 ${onCloseDesktop ? 'lg:hidden' : ''}`}>
             <VesperChatsMark className="w-6 h-6 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
             <h2 className="text-sm font-semibold text-[#14111E] dark:text-[#F4F2FA] tracking-tight truncate">
               Chats
@@ -463,7 +477,8 @@ export function Sidebar({
       <aside
         aria-label="Conversation history"
         aria-hidden={!desktopOpen}
-        className={`hidden lg:block shrink-0 h-full overflow-hidden lg:pt-14 transition-[width,opacity] duration-200 ease-out ${desktopOpen ? 'w-[280px] opacity-100' : 'w-0 opacity-0 pointer-events-none'
+        inert={!desktopOpen}
+        className={`hidden lg:block shrink-0 h-full overflow-hidden ${onCloseDesktop ? '' : 'lg:pt-14'} transition-[width,opacity] duration-200 ease-out ${desktopOpen ? 'w-[280px] opacity-100' : 'w-0 opacity-0 pointer-events-none'
           }`}
       >
         <div className="w-[280px] h-full">

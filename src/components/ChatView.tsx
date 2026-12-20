@@ -572,6 +572,7 @@ export function ChatView({
   };
 
   const startEditingMessage = (id: string, text: string) => {
+    if (isStreaming) return;
     if (!editingMsg) {
       savedDraftBeforeEditRef.current = draft;
     }
@@ -1075,9 +1076,9 @@ export function ChatView({
                       initial={{ opacity: 0, y: 12, scale: 0.97 }}
                       animate={{ opacity: 1, y: 0, scale: 1 }}
                       transition={{ duration: 0.24, ease: VESPER_EASE }}
-                      className="group flex justify-end"
+                      className="flex justify-end"
                     >
-                      <div className="max-w-[85%] sm:max-w-[75%] space-y-1.5">
+                      <div className="group/prompt max-w-[85%] sm:max-w-[75%] space-y-1.5">
                         {msg.attachment && (
                           <div className="rounded-2xl overflow-hidden border border-[#E2DCF0] dark:border-[#2A2440] bg-white dark:bg-[#151220] ml-auto max-w-[240px]">
                             <img
@@ -1144,7 +1145,7 @@ export function ChatView({
                         </div>
 
                         {(onEditMessage || branchCount > 1) && (
-                          <div className="flex items-center justify-end gap-1.5 pr-1 text-[11px] text-[#645E78] dark:text-[#9E97B5]">
+                          <div className="flex items-center justify-end gap-1.5 pr-1 md:min-h-[26px] text-[11px] text-[#645E78] dark:text-[#9E97B5]">
                             {branchCount > 1 && onSwitchBranch && (
                               <div className="inline-flex items-center gap-0.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.06] px-1 py-0.5 tabular-nums">
                                 <button
@@ -1171,14 +1172,13 @@ export function ChatView({
                               </div>
                             )}
 
-                            {onEditMessage && (
+                            {onEditMessage && !isStreaming && (
                               <button
                                 type="button"
-                                disabled={isStreaming}
                                 onClick={() => startEditingMessage(msg.id, msg.text)}
                                 aria-label="Edit prompt"
                                 title="Edit prompt"
-                                className="hidden md:inline-flex p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] disabled:opacity-30 transition-all"
+                                className="hidden md:inline-flex p-1.5 rounded-lg opacity-0 group-hover/prompt:opacity-100 focus-visible:opacity-100 hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-opacity"
                               >
                                 <PenLine className="w-3.5 h-3.5" aria-hidden="true" />
                               </button>
